@@ -2,6 +2,9 @@
 
 Versions follow semantic versioning: the middle number for new calls or optional fields, the last for fixes. Format names (`priority-feed-v1` and the others) never change meaning; a breaking change gets a `-v2` format.
 
+## 1.9.0
+- Changes flow back: the task manager sends a new start (snooze) or planned day to apps that list acceptsActions; apps answer in acks (applied, rejected, conflict) and give each item a rev. SPEC part 8, rules A1 to A8.
+
 ## 1.8.0
 - D9: done files name the newest SDK (`latestSdk`); `sdkUpdate` and `sdkUpdateLine`; `writeFeed` leaves `<App> sdk-update.txt` while behind; `priorityctl validate` and `foremost-check` fail with "SDK behind".
 

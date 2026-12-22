@@ -12,16 +12,19 @@ let args = Array(CommandLine.arguments.dropFirst())
 // The shared folder: the argument, else PRIORITYKIT_FOLDER, else the current folder.
 let macs = args.count > 1 ? URL(fileURLWithPath: args[1])
     : URL(fileURLWithPath: ProcessInfo.processInfo.environment["PRIORITYKIT_FOLDER"] ?? FileManager.default.currentDirectoryPath)
-func usage() -> Never { print("usage: priorityctl validate FILE... | doctor [MACS] | versions [MACS] | ping APP   (SDK \(PriorityKit.version))"); exit(2) }
+func usage() -> Never { print("usage: priorityctl validate [--strict] FILE... | doctor [MACS] | versions [MACS] | ping APP   (SDK \(PriorityKit.version))"); exit(2) }
 guard let cmd = args.first else { usage() }
 switch cmd {
 case "validate":
-    let files = Array(args.dropFirst()); if files.isEmpty { usage() }
+    let strict = args.contains("--strict")  // an older SDK is a notice; a failure only with --strict
+    let files = Array(args.dropFirst()).filter { $0 != "--strict" }; if files.isEmpty { usage() }
     var bad = false
     for f in files {
         guard let d = FileManager.default.contents(atPath: f) else { print("\(f): cannot be read"); bad = true; continue }
-        let p = PriorityKit.conformance(file: d) + [PriorityKit.behind(feed: d, at: URL(fileURLWithPath: f))].compactMap { $0 }
-        if p.isEmpty { print("\(f): follows the task manager API v1 (SDK \(PriorityKit.version))") } else { bad = true; p.forEach { print("\(f): \($0)") } }
+        let p = PriorityKit.conformance(file: d), late = PriorityKit.behind(feed: d, at: URL(fileURLWithPath: f))
+        if let late { print("\(f): \(strict ? "" : "update available (still works): ")\(late)") }
+        if p.isEmpty { print("\(f): follows the task manager API v1 (SDK \(PriorityKit.version))") } else { p.forEach { print("\(f): \($0)") } }
+        if !p.isEmpty || (strict && late != nil) { bad = true }
     }
     exit(bad ? 1 : 0)
 case "doctor":

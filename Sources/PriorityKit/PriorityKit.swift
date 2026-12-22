@@ -25,11 +25,14 @@ public enum PriorityKit {
         /// True for restricted work, which the task manager files under restricted and never sends to an AI.
         /// F5: restricted work (school, clinical, client): the task manager keeps it on the device and never sends it to an AI.
         public var restricted: Bool?
+        /// F18 (SDK 1.9): the app's revision of this item, changed whenever the app changes it, so a request based on an older read is
+        /// answered "conflict" (A6). Optional.
+        public var rev: String?
         public init(id: String, title: String, priority: Int, deadline: Date? = nil, goal: Date? = nil, minutes: Int? = nil,
-                    nextStep: String? = nil, note: String? = nil, link: URL? = nil, group: String? = nil, rank: Int? = nil, restricted: Bool? = nil) {
+                    nextStep: String? = nil, note: String? = nil, link: URL? = nil, group: String? = nil, rank: Int? = nil, restricted: Bool? = nil, rev: String? = nil) {
             self.id = id; self.title = title; self.priority = priority; self.deadline = deadline; self.goal = goal
             self.minutes = minutes; self.nextStep = nextStep; self.note = note; self.link = link; self.group = group
-            self.rank = rank; self.restricted = restricted
+            self.rank = rank; self.restricted = restricted; self.rev = rev
         }
     }
 
@@ -50,7 +53,7 @@ public enum PriorityKit {
 
     struct FeedItem: Codable {
         var id: String, title: String, priority: Int, due: Date?, flagged: Bool, flagDate: Date?, minutes: Int?, note: String?, link: String?, group: String?
-        var rank: Int?, restricted: Bool?
+        var rank: Int?, restricted: Bool?, rev: String?
     }
     /// The Done file an app last read and how many items it held, so both apps can match counts.
     public struct DoneSeen: Codable, Equatable, Sendable {
@@ -97,7 +100,9 @@ public enum PriorityKit {
         /// F16 (SDK 1.7): which protocol and what this app can do with what the task manager sends.
         var protocolVersion = PriorityKit.protocolVersion, capabilities: [String]
         /// F17 (SDK 1.7): items taken away without being finished, kept 30 days.
-        var removed: [Removed]? }
+        var removed: [Removed]?
+        /// F19, F20 (SDK 1.9): which requests this app accepts, and its answers to the requests in "Actions for <App>.json".
+        var acceptsActions: [String]?, acks: [Ack]? }
     /// F16: the protocol this SDK speaks. Raised only with a -v2 format.
     public static let protocolVersion = 1
     /// F16: what an app may say it can do. "feed" always; "done" reads done files; "finishedHere" sends F12; "ranked" reads
@@ -159,25 +164,28 @@ public enum PriorityKit {
 
     public static func feed(app: String, items: [Item], readDoneAt: Date? = nil, doneSeen: DoneSeen? = nil, extras: [String: Extra] = [:],
                             open: Int? = nil, finished: [Finished] = [], pingEcho: DonePing? = nil, seq: Int? = nil,
-                            capabilities: Set<String> = ["done"], removed: [Removed] = [], now: Date = .now) throws -> Data {
+                            capabilities: Set<String> = ["done"], removed: [Removed] = [], accepts: Set<ChangeKind> = [], acks: [Ack] = [],
+                            now: Date = .now) throws -> Data {
         try safeName(app)
         let p = problems(items)
         guard p.isEmpty else { throw KitError.invalid(p) }
         let rows = items.map { FeedItem(id: $0.id, title: $0.title, priority: $0.priority, due: $0.deadline, flagged: $0.goal != nil,
                                         flagDate: $0.goal, minutes: $0.minutes, note: words($0), link: $0.link?.absoluteString, group: $0.group,
-                                        rank: $0.rank, restricted: $0.restricted) }
+                                        rank: $0.rank, restricted: $0.restricted, rev: $0.rev) }
         let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; e.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try e.encode(FeedFile(format: feedFormat, app: app, written: now, readDoneAt: readDoneAt, doneSeen: doneSeen, open: open ?? rows.count, items: rows,
                                                     finishedHere: finished.isEmpty ? nil : finishedList(finished, open: items, now: now),
                                                     pingEcho: pingEcho ?? lastPing(app: app), seq: seq, count: rows.count,
                                                     checksum: checksum(ids: rows.map(\.id)),
-                                                    capabilities: (capabilities.union(["feed"]).union(finished.isEmpty ? [] : ["finishedHere"])).sorted(),
-                                                    removed: removedList(removed, open: items, now: now)))
+                                                    capabilities: (capabilities.union(["feed"]).union(finished.isEmpty ? [] : ["finishedHere"])
+                                                        .union(accepts.isEmpty ? [] : ["actions"])).sorted(),
+                                                    removed: removedList(removed, open: items, now: now),
+                                                    acceptsActions: accepts.isEmpty ? nil : accepts.map(\.rawValue).sorted(), acks: acks.isEmpty ? nil : acks))
         guard !extras.isEmpty, var top = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return try checked(data) }
         let iso = ISO8601DateFormatter()
         // The kit's own keys always win, set or not.
         let reserved: Set<String> = ["format", "app", "written", "readDoneAt", "doneSeen", "open", "items", "finishedHere", "sdk", "pingEcho", "seq", "count", "checksum",
-                                     "protocolVersion", "capabilities", "removed"]
+                                     "protocolVersion", "capabilities", "removed", "acceptsActions", "acks"]
         for (k, v) in extras where top[k] == nil && !reserved.contains(k) {
             switch v { case .text(let x): top[k] = x; case .number(let x): top[k] = x; case .decimal(let x): top[k] = x
                        case .flag(let x): top[k] = x; case .date(let x): top[k] = iso.string(from: x) }
@@ -218,14 +226,15 @@ public enum PriorityKit {
     /// just before writing, such as Sample App single-writer guard; throw to stop the write.
     public static func writeFeed(app: String, items: [Item], to folder: URL, readDoneAt: Date? = nil, doneSeen: DoneSeen? = nil,
                                  extras: [String: Extra] = [:], open: Int? = nil, finished: [Finished] = [], pingEcho: DonePing? = nil,
-                                 capabilities: Set<String> = ["done"], removed: [Removed] = [], makeFolder: Bool = false, inPlace: Bool = true, seconds: Double = 10,
+                                 capabilities: Set<String> = ["done"], removed: [Removed] = [], accepts: Set<ChangeKind> = [], acks: [Ack] = [],
+                                 makeFolder: Bool = false, inPlace: Bool = true, seconds: Double = 10,
                                  before: (@Sendable (URL) throws -> Void)? = nil, now: Date = .now) throws {
         // Checked here first, so a bad list throws at once and never waits on the disk.
         _ = try feed(app: app, items: items, readDoneAt: readDoneAt, doneSeen: doneSeen, extras: extras, open: open, finished: finished, pingEcho: pingEcho,
-                     capabilities: capabilities, removed: removed, now: now)
+                     capabilities: capabilities, removed: removed, accepts: accepts, acks: acks, now: now)
         let build: @Sendable (Int) throws -> Data = { seq in
             try feed(app: app, items: items, readDoneAt: readDoneAt, doneSeen: doneSeen, extras: extras, open: open, finished: finished, pingEcho: pingEcho,
-                     seq: seq, capabilities: capabilities, removed: removed, now: now)
+                     seq: seq, capabilities: capabilities, removed: removed, accepts: accepts, acks: acks, now: now)
         }
         let file = folder.appendingPathComponent("\(app) priorities.json")
         // One queue per file: a write that ran past its limit still finishes before the next write to that file starts, so an older

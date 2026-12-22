@@ -5,7 +5,7 @@ import Foundation
 /// rule number. Empty means the file follows the spec.
 public extension PriorityKit {
     /// The SDK's own version. Raise the middle number for a new call, the last for a fix; the first only with a -v2 format.
-    static let version = "1.8.0"
+    static let version = "1.9.0"
 
     /// A feed ("<App> priorities.json"). Rules F1 to F7, F11, F12 and G2.
     static func conformance(feed data: Data) -> [String] {
@@ -24,6 +24,7 @@ public extension PriorityKit {
         out += finishedProblems(top["finishedHere"], open: Set(items.compactMap { $0["id"] as? String }), written: date(top["written"]))
         out += sealProblems(top, ids: items.map { ($0["id"] as? String) ?? "" })
         out += removedProblems(top["removed"], open: Set(items.compactMap { $0["id"] as? String }))
+        out += actionProblems(top, items: items)
         if let open = top["open"] { if let n = whole(open), n >= items.count {} else { out.append("F7: open must be a whole number no smaller than the \(items.count) items listed") } }
         var ids = Set<String>()
         for (n, i) in items.enumerated() {
@@ -162,6 +163,7 @@ public extension PriorityKit {
         switch ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["format"] as? String {
         case doneFormat: return conformance(done: data)
         case calendarFormat: return conformance(calendar: data)
+        case changesFormat: return conformance(changes: data)
         default: return conformance(feed: data)
         }
     }
@@ -258,8 +260,8 @@ public extension PriorityKit {
 }
 
 /// D9 (SDK 1.8): whether a feed was written by an SDK older than the newest one known: this checker's own version, or the latestSdk
-/// in the done file beside it (<shared folder>/Task Manager/Done for <App>.json). foremost-check fails on it, so the AI working on
-/// that app sees it at its next build.
+/// in the done file beside it (<shared folder>/Task Manager/Done for <App>.json). foremost-check prints it as "update available"
+/// and fails on it only with --strict, which the user's own apps use so their AI sees it at the next build.
 public extension PriorityKit {
     static func behind(feed data: Data, at path: URL? = nil) -> String? {
         guard let top = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], top["format"] as? String == feedFormat,

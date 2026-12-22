@@ -10,6 +10,7 @@ Rules are numbered (F1, D1, ...) and every rule has a test in `Tests/PriorityKit
 | 2. Done file: what was finished in the task manager | `priority-done-v1` | the task manager | your app |
 | 3. Calendar requests: fixed times to put on the calendar | `calendar-requests-v1` | your app | the task manager |
 | 4. Links: instant actions | `icgforemost://` | your app, Shortcuts | the task manager |
+| 8. Changes flow back: snooze, planned day, estimate, complete, reopen | `priority-action-v1` | the task manager | your app |
 
 Versions: a format name never changes meaning. A new required field or a changed meaning gets a new name (`-v2`), and the task manager reads both for at least 6 months. New optional fields may be added to v1 at any time; readers ignore fields they don't know (G3). The SDK's own version is `Foremost.version`.
 
@@ -59,6 +60,9 @@ Versions: a format name never changes meaning. A new required field or a changed
 * **F15.** `seq`, `count`, `checksum` (SDK 1.7, written by the SDK): `seq` is one more than the last file's (from 1), `count` is the number of items listed, and `checksum` is the SHA-256 of the item ids in order, joined by a line feed ("\n"), as lowercase hex. In Python: `hashlib.sha256("\n".join(ids).encode()).hexdigest()`. the task manager keeps the last good copy of each feed. A file whose count or checksum is wrong, or whose seq went backward, is held, and so is a feed that suddenly drops at least 5 items and at least half of them with none in `finishedHere` or `removed`. Held means the last good copy is used and the health page says why.
 * **F16.** `protocolVersion` (now 1) and `capabilities` (SDK 1.7): what the app can do with what the task manager sends. Always `"feed"`; also `"done"` (reads done files), `"finishedHere"`, `"ranked"`, `"handOff"`, `"calendar"`, and from 1.8 `"actions"`. the task manager offers only what an app lists.
 * **F17.** `removed` (optional, SDK 1.7): `[{"id": "song-12", "at": "...", "why": "deleted"}]`, items taken away without being finished. `why` is `deleted`, `moved` or `notMine`. Kept 30 days, never also open. A to-do that just vanishes from a feed is shown as gone, never as done.
+* **F18.** `rev` on an item (optional, SDK 1.9): your app's revision of it, any text of 1 to 200 characters that changes whenever your app changes the item. A request based on an older `rev` is answered `conflict` (A6).
+* **F19.** `acceptsActions` (optional, SDK 1.9): the kinds of request your app applies, from `complete`, `reopen`, `snooze`, `plan`, `estimate`, each once. When it lists any, `capabilities` includes `"actions"`.
+* **F20.** `acks` (optional, SDK 1.9): your answers, `[{"op": "op-...", "result": "applied", "at": "...", "reason": "...", "rev": "..."}]`, one per op still in "Actions for <App>.json", `result` one of `applied`, `rejected`, `conflict`.
 * Extra top-level fields of your own are allowed (G3); the names above are reserved.
 
 ## 2. Done file: `Done for <App>.json` (`priority-done-v1`)
@@ -121,7 +125,7 @@ the task manager is the only app that writes to the user's calendars. Ask it for
 ## 5. Checking your app against this spec
 
 * Swift: add the SDK and, in your tests, `#expect(Foremost.conformance(feed: data).isEmpty)` on a feed your app wrote.
-* Any language: `swift run --package-path <this folder> foremost-check "<App> priorities.json"` prints each broken rule by number and exits 1 when any is broken (it also checks `calendar-requests.json` and done files).
+* Any language: `swift run --package-path <this folder> foremost-check "<App> priorities.json"` prints each broken rule by number and exits 1 when any is broken; an older SDK that still follows the rules is printed as "update available" and fails only with `--strict` (it also checks `calendar-requests.json` and done files).
 * A copy of the SDK inside your app (the whole package, added as a local Swift package): run `Tools/sdk-same.sh <your copy>`, which compares it with the SDK commit named in your copy's `SDK-VERSION` file. Your copy only fails when it was changed by hand, never just because the SDK moved on; it then says how far behind you are.
 
 ## 6. Two-way: hand-offs, receipts and pings (`omnifocus-handoff-v1`, `omnifocus-taken-v2`, `foremost-ping-v1`)
@@ -176,3 +180,21 @@ Asked for by a source app, Sample App and a source app, so checklist item 3 can 
 * **R1.** `format`, `app` and `written` (ISO 8601) are always there. Read the newest file from any Mac (as D1); `Foremost.readRanked(app:macs:)` does it.
 * **R2.** Each of your feed's ids at most once. `rank` is its place among all of the user's open to-dos in the task manager (1 = do first), missing when it is not ranked. `inTodayTop` is true when it is in today's plan (My Day). Only ids, ranks and true or false: never titles.
 * Show it beside each item, for example "Today in the task manager" or "#4 in the task manager", with the Open in the task manager link.
+
+## 8. Changes flow back (`priority-action-v1`, SDK 1.9)
+
+When the user snoozes one of your items in the task manager, gives it a day, changes how long it takes, or checks it off or back on, the task manager asks your app to make the same change, in `Actions for <App>.json` beside the done file. Your app applies each request once and answers in its next feed (F20). the task manager never asks to change a title, a due date or your priority: those are yours (ADR 0002).
+```json
+{"format": "priority-action-v1", "app": "Sample", "written": "2026-12-22T11:30:00-07:00", "seq": 4, "count": 1,
+ "changes": [{"op": "op-5f0c", "kind": "snooze", "id": "song-12", "at": "2026-12-22T11:29:00-07:00",
+              "date": "2026-12-26T09:00:00-07:00", "baseRev": "17"}]}
+```
+* **A1.** `format`, `app`, `written` and `changes` are always there; `count` equals the changes listed; `seq` only goes up. Each `op` is 1 to 120 characters, unique in the file and never reused (ADR 0003).
+* **A2.** Each change has the item `id`, `at` (ISO 8601) and a `kind`. A kind your SDK doesn't know is answered `rejected`, never ignored.
+* **A3.** `snooze` needs `date` (hidden until then). `plan` takes `date`, or none to clear the planned day. `estimate` needs `minutes`, a positive whole number. `complete` and `reopen` take no value.
+* **A4.** Apply each `op` once, however often the file is read: an op already answered keeps its answer (`PriorityKit.answer` does this).
+* **A5.** Answer every op in the file in your next feed (F20) and keep answering it while it is listed; drop the answer once the task manager drops the op.
+* **A6.** When a change has `baseRev` and your item's `rev` is different, don't apply it: answer `conflict` with your current `rev`. the task manager reads the item again and asks again if it still should.
+* **A7.** the task manager keeps each request in the file until your answer arrives (`PriorityKit.outbox`), and after 7 days with no answer shows it as not answered and drops it.
+* **A8.** the task manager sends only kinds your feed lists in `acceptsActions` (F19). A request for an item your app doesn't have is answered `rejected`.
+
