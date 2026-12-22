@@ -1,0 +1,178 @@
+# PriorityKit protocol, version 1
+
+The agreement between a **task manager** (the app that ranks everything a person has to do) and any **source app** that hands it to-dos. Follow it by hand in any language, or add the PriorityKit Swift package (`import ForemostSDK`), which follows it for you and is tested against every rule here. The reference task manager is ICG Foremost by Inner Compass Group; any task manager may implement the same protocol.
+
+Rules are numbered (F1, D1, ...) and every rule has a test in `Tests/PriorityKitTests` that names it. `Tools/spec-rules.py` fails when a rule has no test.
+
+| Part | Format name | Who writes it | Who reads it |
+|---|---|---|---|
+| 1. Feed: your open to-dos | `priority-feed-v1` | your app | the task manager |
+| 2. Done file: what was finished in the task manager | `priority-done-v1` | the task manager | your app |
+| 3. Calendar requests: fixed times to put on the calendar | `calendar-requests-v1` | your app | the task manager |
+| 4. Links: instant actions | `icgforemost://` | your app, Shortcuts | the task manager |
+
+Versions: a format name never changes meaning. A new required field or a changed meaning gets a new name (`-v2`), and the task manager reads both for at least 6 months. New optional fields may be added to v1 at any time; readers ignore fields they don't know (G3). The SDK's own version is `Foremost.version`.
+
+## 0. General rules
+
+* **G1. Where files live.** In one folder both apps can reach: a folder the user picks once (for example in iCloud Drive), or a shared App Group container for apps from one company. The SDK's calls take the folder as an argument.
+* **G2. Dates** are ISO 8601 with a time zone: `2026-12-21T19:51:00-07:00` or `...Z`.
+* **G3. Unknown fields are ignored**, never an error.
+* **G4. Never hang.** Every read and write of a shared file has a time limit (the SDK: 10 seconds) and runs off the main thread. A file that is only online is never opened (that blocks while it downloads): ask the system to download it and read it next time.
+* **G5. Write whole files in place**, one writer per file, in order. No temporary file and rename in a cloud drive or iCloud (that makes conflict copies). Don't create a missing folder by default: a wrong folder name must not start a new folder.
+* **G6. Private data.** Never put passwords, passcodes or anything the user marked private in any file. Titles travel only in the feed; the done file carries ids only.
+* **G7. Stuck reads are capped.** A drive that stops answering leaves each timed-out read running. At most 32 may run at once; past that a read answers "not readable" at once, never one more thread.
+
+## 1. Feed: `<App> priorities.json` (`priority-feed-v1`)
+
+```json
+{
+  "format": "priority-feed-v1",
+  "app": "Sample App",
+  "written": "2026-12-21T19:51:00-07:00",
+  "open": 37,
+  "readDoneAt": "2026-12-21T19:40:00-07:00",
+  "doneSeen": {"written": "2026-12-21T19:30:00-07:00", "count": 2},
+  "finishedHere": [{"id": "song-41", "at": "2026-12-21T18:02:00-07:00"}],
+  "items": [
+    {"id": "song-42", "title": "Finish verse 2", "priority": 2, "flagged": true, "flagDate": "2026-12-23T00:00:00-07:00",
+     "minutes": 45, "note": "Next: Record a rough take", "link": "spsongwriter://song/42", "group": "BB", "rank": 1},
+    {"id": "aes", "title": "Submit the AES paper", "priority": 1, "flagged": false, "due": "2026-12-31T17:00:00-07:00"}
+  ]
+}
+```
+
+* **F1.** `format` is exactly `priority-feed-v1`; `app` is your app's name, the same everywhere (file name, store, Finder); `written` is when this file was made.
+* **F2.** Every item has a non-empty `id`, unique in the file and stable for the life of the to-do, and a non-empty `title`.
+* **F3.** Every item has `priority` 1 (most important) to 5 (least). Always set.
+* **F4.** `due` only for a real deadline with consequences if missed. A day it would be good to do it by is `flagged: true` with `flagDate`. `flagged` is `true` or `false` (missing means `false`; the SDK always writes it); `flagDate` only with `flagged: true`; a `flagDate` after `due` is an error.
+* **F5.** `group`, when present, is `AA`, `BB` or `CC`. `minutes` is a positive whole number. `rank` is your app's own order, 1 first. `restricted: true` marks school work, which the task manager never sends to any AI.
+* **F6.** `link` opens the item in your app (your URL scheme, `https`, or a file URL).
+* **F7.** `open` is how many open to-dos your app holds in all, never fewer than the items listed.
+* **F8.** A list that breaks F2 to F7 is never written: a bad list must never replace a good one.
+* **F9.** (Your app's duty, tested in your app.) Rewrite the feed whenever your list changes and at least every 12 hours. the task manager marks a feed older than 24 hours stale and shows it in red.
+* **F10.** (Your app's duty, tested in your app.) A to-do finished inside your app leaves your next feed and goes in `finishedHere` (F12), so the task manager shows it as done, with the time and your app's name, never as just gone. Don't echo ones the task manager closed itself (they came to you in your Done file). `Foremost.finishedHere(listedBefore:openNow:closedByForemost:earlier:)` works this out for you.
+* **F12.** `finishedHere` (optional, SDK 1.5): `[{"id": "song-41", "at": "2026-12-22T06:30:00-07:00"}]`, to-dos finished inside your app, each kept 30 days from `at` and then dropped. Each `id` once, never also in `items`, each `at` an ISO 8601 time no later than `written`. Feeds without it still follow the spec.
+* **F11.** `readDoneAt` and `doneSeen` (optional) say which done file you last read and how many entries it held, so both sides can match counts (D6).
+* **F13.** `sdk` (SDK 1.6): `{"name": "PriorityKit", "version": "1.6.0"}`, which SDK wrote the file. The SDK always writes it; never write it by hand. `name` is exactly `"PriorityKit"`. An app that follows these rules from its own script (Python, Node) writes `{"name": "PriorityKit", "version": "1.6.0", "route": "script", "by": "Tools/foremost-feed.py"}`: `route` is `"script"` (or `"swift"`, the default when left out), `by` is optional free text naming the script. the task manager compares only `version`. A feed without it shows in the task manager as "SDK version unknown", and one behind the newest SDK as "update the SDK".
+* **F14.** `pingEcho` (SDK 1.6): the `ping` (D8) from the done file your app last read, sent back unchanged. The SDK does this by itself after `readDone` or `readDoneList`. the task manager then shows "two-way OK" with the time, or red after 24 hours with no echo. It changes no one's to-dos.
+* **F15.** `seq`, `count`, `checksum` (SDK 1.7, written by the SDK): `seq` is one more than the last file's (from 1), `count` is the number of items listed, and `checksum` is the SHA-256 of the item ids in order, joined by a line feed ("\n"), as lowercase hex. In Python: `hashlib.sha256("\n".join(ids).encode()).hexdigest()`. the task manager keeps the last good copy of each feed. A file whose count or checksum is wrong, or whose seq went backward, is held, and so is a feed that suddenly drops at least 5 items and at least half of them with none in `finishedHere` or `removed`. Held means the last good copy is used and the health page says why.
+* **F16.** `protocolVersion` (now 1) and `capabilities` (SDK 1.7): what the app can do with what the task manager sends. Always `"feed"`; also `"done"` (reads done files), `"finishedHere"`, `"ranked"`, `"handOff"`, `"calendar"`, and from 1.8 `"actions"`. the task manager offers only what an app lists.
+* **F17.** `removed` (optional, SDK 1.7): `[{"id": "song-12", "at": "...", "why": "deleted"}]`, items taken away without being finished. `why` is `deleted`, `moved` or `notMine`. Kept 30 days, never also open. A to-do that just vanishes from a feed is shown as gone, never as done.
+* Extra top-level fields of your own are allowed (G3); the names above are reserved.
+
+## 2. Done file: `Done for <App>.json` (`priority-done-v1`)
+
+the task manager writes it to `<shared folder>/the task manager/Done for <App>.json` on each Mac it runs on, or straight in a picked shared folder.
+
+```json
+{
+  "format": "priority-done-v1",
+  "app": "Sample App",
+  "written": "2026-12-21T20:00:00-07:00",
+  "feedWritten": "2026-12-21T19:51:00-07:00",
+  "feedCount": 2,
+  "count": 2,
+  "items": [
+    {"id": "song-42", "at": "2026-12-21T19:58:00-07:00", "undone": false},
+    {"id": "aes", "at": "2026-12-20T09:10:00-07:00", "undone": true}
+  ]
+}
+```
+
+* **D1.** Read every Mac's file and use the one with the newest `written` (same second: the later path in sort order). Only files whose `format` and `app` match count.
+* **D2.** A missing `undone` means `false`. One broken entry is skipped; the rest of the file still counts.
+* **D3.** Only each id's newest entry counts; at the same moment an undo wins.
+* **D4.** Act on each entry once: remember `id|at` (milliseconds since 1970, plus `|undone`), and skip what you already handled.
+* **D5.** Not undone: finish it in your app (with Undo there), or show it as finished in the task manager for the user to confirm. Undone: reopen it, but only if your app finished it because of this file.
+* **D6.** Counts: show a red notice in your app when the file is more than 24 hours old, or when `feedCount` differs from the items in the feed you wrote at `feedWritten`.
+* **D9.** `latestSdk` (optional, SDK 1.8): `{"version": "1.8.0", "tag": "sdk/PriorityKit/v1.8.0", "notes": "one line"}`, the newest SDK, written by the task manager into every done file. After `readDoneList`, `PriorityKit.sdkUpdate` (also `Foremost.sdkUpdate`) is that version when it is newer than your copy, else nil; show `sdkUpdateLine` in your the task manager settings. `writeFeed` also writes `<App> sdk-update.txt` beside your feed while you are behind, and removes it once you are current. `foremost-check` fails with "SDK behind: x, newest y" when your feed's `sdk.version` is older than its own version or the `latestSdk` in the done file beside it. Script apps read the same field and compare their own `sdk.version`. A missing `latestSdk` is ignored.
+* **D8.** `ping` (optional, SDK 1.6): `{"id": "foremost-1797955200", "at": "2026-12-22T09:20:00-07:00"}`, a check mark for the round trip. Read it and send it back as `pingEcho` (F14); never act on it.
+* **D7.** If a file on another Mac is still downloading and was changed after the newest one you can read, wait for it rather than act on an older list.
+
+## 3. Calendar requests: `calendar-requests.json` (`calendar-requests-v1`)
+
+the task manager is the only app that writes to the user's calendars. Ask it for fixed times this way, in your app's folder:
+
+```json
+{"format": "calendar-requests-v1", "app": "Sample App",
+ "items": [{"id": "session-7", "title": "Studio session", "start": "2026-12-22T14:00:00-07:00", "end": "2026-12-22T16:00:00-07:00",
+            "place": "Studio B", "link": "https://example.com/session/7", "note": "Bring the lyric sheet"}]}
+```
+
+* **C1.** Every item has a stable `id` unique in the file, a non-empty `title`, and `end` after `start`.
+* **C2.** `link`, when present, is `https`, `http` or `zoommtg`; anything else is dropped.
+* **C3.** (The task manager's duty, tested there.) A title or note mentioning a password, passcode or "private" is not placed (G6).
+* **C4.** (The task manager's duty, tested there.) The file is the whole list: an item that leaves it is taken off the calendar. the task manager never places the same thing twice, nor beside the same event already there.
+
+## 4. Links: `icgforemost://`
+
+| Link | What happens |
+|---|---|
+| `icgforemost://open?id=<id>` | Shows the task. No change. |
+| `icgforemost://finish?id=<id>&app=<App>` | Asks "<App> asks to finish ..." with Finish It and Not Now. |
+| `icgforemost://reopen?id=<id>&app=<App>` | Asks, then reopens it. |
+| `icgforemost://add?title=<title>&app=<App>` | Asks, then adds it to the Inbox, noting which app asked. |
+
+* **L1.** Anything that changes the list names the asking `app` and happens only on the user's press. There is no delete.
+* **L2.** Values longer than 500 characters are refused; an unknown action does nothing.
+* **L3.** `id` is the task manager's own task id (from `open` links it shows) or `feed:<App>:<your id>` for your feed's items.
+
+## 5. Checking your app against this spec
+
+* Swift: add the SDK and, in your tests, `#expect(Foremost.conformance(feed: data).isEmpty)` on a feed your app wrote.
+* Any language: `swift run --package-path <this folder> foremost-check "<App> priorities.json"` prints each broken rule by number and exits 1 when any is broken (it also checks `calendar-requests.json` and done files).
+* A copy of the SDK inside your app (the whole package, added as a local Swift package): run `Tools/sdk-same.sh <your copy>`, which compares it with the SDK commit named in your copy's `SDK-VERSION` file. Your copy only fails when it was changed by hand, never just because the SDK moved on; it then says how far behind you are.
+
+## 6. Two-way: hand-offs, receipts and pings (`omnifocus-handoff-v1`, `omnifocus-taken-v2`, `foremost-ping-v1`)
+
+Each side tells the other the moment something changes; the task manager never has to go and pull from your app.
+
+| Direction | What | How |
+|---|---|---|
+| Your app → the task manager | your open to-dos and changes | feed (part 1), then ping `appChanged` |
+| Your app → the task manager | fixed times | calendar requests (part 3), then ping |
+| Your app → the task manager | do it now: open, finish, reopen, add | links (part 4) |
+| the task manager → your app | what was finished or reopened there | done file (part 2), then ping `foremostChanged` |
+| the task manager → your app | new tasks that belong in your app | hand-off list (below), then ping `foremostChanged` |
+| Your app → the task manager | which hand-offs you took, gave back or refused | receipt (below), then ping |
+
+the task manager writes `<shared folder>/the task manager/For <App>.json`:
+```json
+{"format": "omnifocus-handoff-v1", "app": "Sample App", "written": "2026-12-21T20:10:00-07:00", "count": 1,
+ "items": [{"id": "omnifocus-id-1", "name": "Finish the bridge of Sample Song", "project": "Songs", "folders": [], "tags": [], "why": "a song to finish", "tagged": false}],
+ "removed": [{"id": "omnifocus-id-9", "at": "2026-12-21T19:00:00-07:00", "why": "wrong app"}]}
+```
+Your app writes `omnifocus-taken.json` in its own folder:
+```json
+{"format": "omnifocus-taken-v2", "app": "Sample App", "sentCount": 1,
+ "taken": [{"id": "omnifocus-id-1", "at": "2026-12-21T20:11:00-07:00", "done": false}],
+ "sentBack": [], "refused": [{"id": "omnifocus-id-5", "at": "2026-12-21T20:11:00-07:00", "why": "not a song"}]}
+```
+
+* **H1.** Read the newest hand-off list from any Mac (as D1). Take each item into your app once (keep it by its `id`), or refuse it with a reason.
+* **H2.** Your receipt lists every id you took, once, with when; never an id that is not in a hand-off list.
+* **H3.** `sentCount` echoes the hand-off list's `count`, so the task manager can show a red notice when counts differ. A task leaves the task manager's store only after your receipt names it.
+* **H4.** An id in `removed` (the user said "wrong app"): drop your copy and keep it out of `taken`.
+* **H5.** (Your app's duty, tested in your app.) "Send Back to the task manager" in your app puts the id in `sentBack` with a reason; it reappears in the task manager.
+* **P1.** After writing any file in this spec, post the ping `com.icgforemost.app-changed.<App>`. `<App>` is the app name with letters and digits only. The SDK: `Foremost.ping(.appChanged("Sample App"))`.
+* **P2.** On hearing the ping, read the file at once (`Foremost.listen(.foremostChanged("Sample App")) { ... }`). Pings carry no data and need no permission (Darwin notifications on macOS and iOS).
+* **P3.** (Your app's duty, tested in your app.) Still read on launch and at least every 20 minutes: a ping is lost while an app is closed. Files stay the truth.
+
+### Built with the task manager in mind (what every app does)
+1. Writes its feed whenever its list changes, then pings (F9, P1).
+2. Listens for the task manager's ping and reads the done file and hand-off list at once (P2), finishing, reopening, taking or refusing with Undo in the app (D5, H1).
+3. Shows, beside each item it sent, whether the task manager ranks it in today's top priorities (part 7, `readRanked`), and an "Open in the task manager" link (`icgforemost://open?id=feed:<App>:<id>`).
+4. Has Send Back to the task manager (H5), and asks for calendar time only through calendar requests (part 3).
+5. Its tests run `Foremost.conformance` on what it writes, with a planted fault.
+
+## 7. Where the task manager ranks your items (`foremost-ranked-v1`)
+
+Asked for by a source app, Sample App and a source app, so checklist item 3 can be built. the task manager writes `<shared folder>/the task manager/Ranked for <App>.json` whenever its order of your items changes (with the done file), then pings `foremostChanged`:
+```json
+{"format": "foremost-ranked-v1", "app": "Sample App", "written": "2026-12-21T21:10:00-07:00",
+ "items": [{"id": "song-12", "rank": 4, "inTodayTop": true}, {"id": "song-30", "rank": 57, "inTodayTop": false}]}
+```
+* **R1.** `format`, `app` and `written` (ISO 8601) are always there. Read the newest file from any Mac (as D1); `Foremost.readRanked(app:macs:)` does it.
+* **R2.** Each of your feed's ids at most once. `rank` is its place among all of the user's open to-dos in the task manager (1 = do first), missing when it is not ranked. `inTodayTop` is true when it is in today's plan (My Day). Only ids, ranks and true or false: never titles.
+* Show it beside each item, for example "Today in the task manager" or "#4 in the task manager", with the Open in the task manager link.

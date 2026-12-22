@@ -1,0 +1,257 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "priority-feed-v1",
+  "title": "<App> priorities.json: an app's open to-dos for the task manager (owner: PriorityKit SPEC.md part 1, rules F1 to F12). Rules a schema cannot say (each finishedHere id once, at no later than written and within 30 days, never also open, flagDate only with flagged, open >= items) are enforced by foremost-check 1.5.0; run both.",
+  "type": "object",
+  "required": [
+    "format",
+    "app",
+    "written",
+    "items"
+  ],
+  "properties": {
+    "format": {
+      "const": "priority-feed-v1"
+    },
+    "app": {
+      "type": "string",
+      "minLength": 1
+    },
+    "written": {
+      "type": "string",
+      "minLength": 10
+    },
+    "open": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "writer": {
+      "type": "string"
+    },
+    "finishedHere": {
+      "type": "array",
+      "uniqueItems": true,
+      "description": "F12, SDK 1.5: to-dos finished inside the app, kept 30 days",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "at": {
+            "type": "string",
+            "minLength": 10
+          }
+        }
+      }
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "priority"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "priority": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5
+          },
+          "due": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "flagged": {
+            "type": "boolean"
+          },
+          "flagDate": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "group": {
+            "enum": [
+              "AA",
+              "BB",
+              "CC",
+              null
+            ]
+          },
+          "minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "rank": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "restricted": {
+            "type": "boolean"
+          },
+          "link": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "readDoneAt": {
+      "type": "string"
+    },
+    "doneSeen": {
+      "type": "object",
+      "properties": {
+        "written": {
+          "type": "string"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "sdk": {
+      "description": "F13 (SDK 1.6): written by the SDK itself, never by hand. Missing is allowed (script apps) but shows 'SDK version unknown'.",
+      "type": "object",
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "const": "PriorityKit"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+        },
+        "route": {
+          "enum": [
+            "script",
+            "swift"
+          ]
+        },
+        "by": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "pingEcho": {
+      "description": "F14 (SDK 1.6): the ping from the last done file read, sent back unchanged.",
+      "type": "object",
+      "required": [
+        "id",
+        "at"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "at": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "seq": {
+      "description": "F15 (1.7): increases with every write",
+      "type": "integer",
+      "minimum": 0
+    },
+    "count": {
+      "description": "F15: number of items",
+      "type": "integer",
+      "minimum": 0
+    },
+    "checksum": {
+      "description": "F15: sha256 hex of the item ids joined by newline",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "protocolVersion": {
+      "description": "F16 (1.7)",
+      "type": "integer",
+      "minimum": 1
+    },
+    "capabilities": {
+      "description": "F16",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "feed",
+          "done",
+          "finishedHere",
+          "ranked",
+          "handOff",
+          "calendar",
+          "actions"
+        ]
+      }
+    },
+    "removed": {
+      "description": "F17 (1.7): tombstones",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "at",
+          "why"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "at": {
+            "type": "string",
+            "minLength": 1
+          },
+          "why": {
+            "enum": [
+              "deleted",
+              "moved",
+              "notMine"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

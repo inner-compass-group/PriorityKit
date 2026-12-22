@@ -1,0 +1,436 @@
+import CryptoKit
+import Foundation
+
+/// The two files between an app and the task manager, written and read the same way by every app.
+/// 1. The app writes "<App> priorities.json" (priority-feed-v1): its open to-dos, each with a priority.
+/// 2. the task manager writes "Done for <App>.json" (priority-done-v1): what the user checked off there. The app finishes those,
+///    reopens any marked undone, and says when it read the file (readDoneAt), so both sides can match counts.
+/// Items finished in the app leave its next feed and are named in its "finishedHere" list for 30 days (SDK 1.5, rule F12), so ICG
+/// Foremost shows them as done there, never as just gone.
+public enum PriorityKit {
+    public static let feedFormat = "priority-feed-v1", doneFormat = "priority-done-v1"
+
+    /// One to-do. `priority` is required: 1 most important, 5 least. `deadline` only when it truly can't be done
+    /// after that day; a day he'd just like it done by is `goal` (shown as an orange flag, never "due").
+    public struct Item: Codable, Equatable, Sendable {
+        public var id: String, title: String, priority: Int
+        public var deadline: Date?, goal: Date?
+        public var minutes: Int?, nextStep: String?, note: String?
+        /// the user's life area: "AA" Awareness & Action, "BB" Bonds & Bliss, "CC" Currency & Cognition.
+        public var group: String?
+        /// Opens this item in its own app (its URL scheme or a file).
+        public var link: URL?
+        /// The app's own order, when it has one (1 first). Optional.
+        public var rank: Int?
+        /// True for restricted work, which the task manager files under restricted and never sends to an AI.
+        /// F5: restricted work (school, clinical, client): the task manager keeps it on the device and never sends it to an AI.
+        public var restricted: Bool?
+        public init(id: String, title: String, priority: Int, deadline: Date? = nil, goal: Date? = nil, minutes: Int? = nil,
+                    nextStep: String? = nil, note: String? = nil, link: URL? = nil, group: String? = nil, rank: Int? = nil, restricted: Bool? = nil) {
+            self.id = id; self.title = title; self.priority = priority; self.deadline = deadline; self.goal = goal
+            self.minutes = minutes; self.nextStep = nextStep; self.note = note; self.link = link; self.group = group
+            self.rank = rank; self.restricted = restricted
+        }
+    }
+
+    /// What is wrong with a list before it is sent. Empty means it may be written.
+    public static func problems(_ items: [Item]) -> [String] {
+        var out: [String] = [], seen = Set<String>()
+        for i in items {
+            let name = i.id.isEmpty ? "an item" : i.id
+            if i.id.trimmingCharacters(in: .whitespaces).isEmpty { out.append("an item has no id") }
+            if !seen.insert(i.id).inserted { out.append("\(name): the same id twice") }
+            if i.title.trimmingCharacters(in: .whitespaces).isEmpty { out.append("\(name): no title") }
+            if !(1...5).contains(i.priority) { out.append("\(name): priority must be 1 to 5") }
+            if let g = i.group, !["AA", "BB", "CC"].contains(g) { out.append("\(name): group must be AA, BB or CC") }
+            if let d = i.deadline, let g = i.goal, g > d { out.append("\(name): its goal is after its deadline") }
+        }
+        return out
+    }
+
+    struct FeedItem: Codable {
+        var id: String, title: String, priority: Int, due: Date?, flagged: Bool, flagDate: Date?, minutes: Int?, note: String?, link: String?, group: String?
+        var rank: Int?, restricted: Bool?
+    }
+    /// The Done file an app last read and how many items it held, so both apps can match counts.
+    public struct DoneSeen: Codable, Equatable, Sendable {
+        public var written: Date, count: Int
+        public init(written: Date, count: Int) { self.written = written; self.count = count }
+    }
+    /// One to-do finished inside the app itself, named in the feed's "finishedHere" list for 30 days (rule F12).
+    public struct Finished: Codable, Equatable, Sendable {
+        public var id: String, at: Date
+        public init(id: String, at: Date) { self.id = id; self.at = at }
+    }
+    /// How long a finished item stays in "finishedHere".
+    /// The shared folder's layout. Default: one flat folder both apps picked, holding every file. A task manager that keeps one
+    /// folder per device sets this to the subfolder name it writes its files into inside each device's folder.
+    nonisolated(unsafe) public static var deviceSubfolder: String? = "Task Manager"
+    public static let finishedKeep: TimeInterval = 30 * 86_400
+    /// The finished list as it is written: newer than 30 days, one entry per id (the earliest), none that is open again, oldest first.
+    public static func finishedList(_ finished: [Finished], open: [Item], now: Date) -> [Finished] {
+        let openIDs = Set(open.map(\.id))
+        var first: [String: Date] = [:]
+        for f in finished where !f.id.trimmingCharacters(in: .whitespaces).isEmpty && !openIDs.contains(f.id) && now.timeIntervalSince(f.at) < finishedKeep {
+            first[f.id] = min(first[f.id] ?? f.at, f.at)
+        }
+        return first.map { Finished(id: $0.key, at: $0.value) }.sorted { ($0.at, $0.id) < ($1.at, $1.id) }
+    }
+    /// What finished in the app since its last feed: ids it listed then and doesn't hold open now, apart from the ones the task manager
+    /// closed itself (those came in through "Done for <App>.json" and are not echoed back), added to `earlier`. Keep the ids you list
+    /// each time (the next call's `listedBefore`) and the result (the next call's `earlier`). An id that is open again leaves the list.
+    public static func finishedHere(listedBefore: [String], openNow: [Item], closedByForemost: Set<String> = [], earlier: [Finished] = [],
+                                    now: Date = .now) -> [Finished] {
+        let open = Set(openNow.map(\.id)), known = Set(earlier.map(\.id))
+        let new = listedBefore.filter { !open.contains($0) && !closedByForemost.contains($0) && !known.contains($0) }.map { Finished(id: $0, at: now) }
+        return finishedList(earlier + new, open: openNow, now: now)
+    }
+    struct FeedFile: Codable { var format: String, app: String, written: Date, readDoneAt: Date?, doneSeen: DoneSeen?, open: Int, items: [FeedItem]
+        var finishedHere: [Finished]?
+        /// F13 (SDK 1.6): which SDK wrote the file, always set by the SDK itself.
+        var sdk = Mark()
+        /// F14 (SDK 1.6): the ping the task manager put in the done file this app last read, sent back so both sides see a round trip.
+        var pingEcho: DonePing?
+        /// F15 (SDK 1.7): the write's number (one more than the last), how many items, and a checksum of their ids, so a reader can
+        /// tell an older or cut-short file from a real change.
+        var seq: Int?, count: Int, checksum: String
+        /// F16 (SDK 1.7): which protocol and what this app can do with what the task manager sends.
+        var protocolVersion = PriorityKit.protocolVersion, capabilities: [String]
+        /// F17 (SDK 1.7): items taken away without being finished, kept 30 days.
+        var removed: [Removed]? }
+    /// F16: the protocol this SDK speaks. Raised only with a -v2 format.
+    public static let protocolVersion = 1
+    /// F16: what an app may say it can do. "feed" always; "done" reads done files; "finishedHere" sends F12; "ranked" reads
+    /// Ranked for <App>.json; "handOff" takes tasks; "calendar" writes calendar requests; "actions" applies priority-action-v1 (1.8).
+    public static let capabilityNames: Set<String> = ["feed", "done", "finishedHere", "ranked", "handOff", "calendar", "actions"]
+    /// F17: an item taken away without being finished.
+    public struct Removed: Codable, Equatable, Sendable {
+        public var id: String, at: Date, why: String
+        public init(id: String, at: Date, why: String = "deleted") { self.id = id; self.at = at; self.why = why }
+    }
+    /// F15: SHA-256 of the item ids in order, joined by a line feed, as lowercase hex. Any language can work it out.
+    public static func checksum(ids: [String]) -> String {
+        SHA256.hash(data: Data(ids.joined(separator: "\n").utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+    /// The seq in a feed file already there, or 0.
+    static func lastSeq(_ file: URL) -> Int {
+        guard let d = try? Data(contentsOf: file), let top = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return 0 }
+        return (top["seq"] as? NSNumber)?.intValue ?? 0
+    }
+    /// F13: the SDK's own name and version in every feed.
+    struct Mark: Codable { var name = "PriorityKit", version = PriorityKit.version }
+    /// D8 and F14 (SDK 1.6): a check mark the task manager puts in each done file; the app's next feed carries it back. It changes nothing
+    /// in anyone's to-dos.
+    public struct DonePing: Codable, Equatable, Sendable {
+        public var id: String, at: Date
+        public init(id: String, at: Date) { self.id = id; self.at = at }
+    }
+    /// D9: the newest SDK, as the task manager writes it into every done file.
+    public struct LatestSDK: Codable, Equatable, Sendable {
+        public var version: String, tag: String, notes: String
+        public init(version: String, tag: String, notes: String) { self.version = version; self.tag = tag; self.notes = notes }
+    }
+    /// What this copy of the SDK is, as the task manager writes it into done files.
+    public static var thisSDK: LatestSDK { LatestSDK(version: version, tag: "sdk/PriorityKit/v" + version, notes: releaseNotes) }
+    /// One line on what the newest version brings.
+    public static let releaseNotes = "1.8: done files say when a newer SDK exists (sdkUpdate); 1.7: nothing silently lost (seq, count, checksum, removed, protocol and capabilities)."
+    nonisolated(unsafe) static var latestSeen: LatestSDK?
+    static func noteLatest(_ l: LatestSDK?) { guard let l else { return }; pingsLock.lock(); latestSeen = l; pingsLock.unlock() }
+    /// True when `a` is an older version than `b` ("1.6.0" < "1.10.0").
+    public static func older(_ a: String, than b: String) -> Bool { a.compare(b, options: .numeric) == .orderedAscending }
+    /// A newer SDK than this copy, as the last done file read said (D9), or nil. Show "the PriorityKit SDK x is available" in your
+    /// app's the task manager settings when set.
+    public static var sdkUpdate: LatestSDK? {
+        pingsLock.lock(); defer { pingsLock.unlock() }
+        return latestSeen.flatMap { older(version, than: $0.version) ? $0 : nil }
+    }
+    /// The line your app shows, or nil.
+    public static var sdkUpdateLine: String? { sdkUpdate.map { "the PriorityKit SDK \($0.version) is available (this app has \(version)): \($0.notes)" } }
+    /// The ping in the done file each app last read here, sent back by feed() unless the app passes its own.
+    nonisolated(unsafe) static var pings: [String: DonePing] = [:]
+    static let pingsLock = NSLock()
+    public static func lastPing(app: String) -> DonePing? { pingsLock.lock(); defer { pingsLock.unlock() }; return pings[app] }
+    static func notePing(_ p: DonePing?, app: String) { guard let p else { return }; pingsLock.lock(); pings[app] = p; pingsLock.unlock() }
+
+    /// The feed as bytes. Throws with the problems if the list is not valid, so a bad list never replaces a good one.
+    /// A value an app adds at the top of its feed for itself or for the task manager (Sample App: sentCount, openTotal, from,
+    /// libraryChanged). The kit's own keys always win.
+    public enum Extra: Sendable, Equatable { case text(String), number(Int), decimal(Double), flag(Bool), date(Date) }
+
+    public static func feed(app: String, items: [Item], readDoneAt: Date? = nil, doneSeen: DoneSeen? = nil, extras: [String: Extra] = [:],
+                            open: Int? = nil, finished: [Finished] = [], pingEcho: DonePing? = nil, seq: Int? = nil,
+                            capabilities: Set<String> = ["done"], removed: [Removed] = [], now: Date = .now) throws -> Data {
+        try safeName(app)
+        let p = problems(items)
+        guard p.isEmpty else { throw KitError.invalid(p) }
+        let rows = items.map { FeedItem(id: $0.id, title: $0.title, priority: $0.priority, due: $0.deadline, flagged: $0.goal != nil,
+                                        flagDate: $0.goal, minutes: $0.minutes, note: words($0), link: $0.link?.absoluteString, group: $0.group,
+                                        rank: $0.rank, restricted: $0.restricted) }
+        let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; e.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try e.encode(FeedFile(format: feedFormat, app: app, written: now, readDoneAt: readDoneAt, doneSeen: doneSeen, open: open ?? rows.count, items: rows,
+                                                    finishedHere: finished.isEmpty ? nil : finishedList(finished, open: items, now: now),
+                                                    pingEcho: pingEcho ?? lastPing(app: app), seq: seq, count: rows.count,
+                                                    checksum: checksum(ids: rows.map(\.id)),
+                                                    capabilities: (capabilities.union(["feed"]).union(finished.isEmpty ? [] : ["finishedHere"])).sorted(),
+                                                    removed: removedList(removed, open: items, now: now)))
+        guard !extras.isEmpty, var top = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return try checked(data) }
+        let iso = ISO8601DateFormatter()
+        // The kit's own keys always win, set or not.
+        let reserved: Set<String> = ["format", "app", "written", "readDoneAt", "doneSeen", "open", "items", "finishedHere", "sdk", "pingEcho", "seq", "count", "checksum",
+                                     "protocolVersion", "capabilities", "removed"]
+        for (k, v) in extras where top[k] == nil && !reserved.contains(k) {
+            switch v { case .text(let x): top[k] = x; case .number(let x): top[k] = x; case .decimal(let x): top[k] = x
+                       case .flag(let x): top[k] = x; case .date(let x): top[k] = iso.string(from: x) }
+        }
+        return try checked(JSONSerialization.data(withJSONObject: top, options: [.prettyPrinted, .sortedKeys]))
+    }
+    /// F17: newer than 30 days, one per id (the latest), none still open, oldest first.
+    public static func removedList(_ removed: [Removed], open: [Item], now: Date) -> [Removed]? {
+        let openIDs = Set(open.map(\.id))
+        var last: [String: Removed] = [:]
+        for r in removed where !r.id.isEmpty && !openIDs.contains(r.id) && now.timeIntervalSince(r.at) < finishedKeep {
+            if let o = last[r.id], o.at >= r.at { continue }
+            last[r.id] = r
+        }
+        let out = last.values.sorted { ($0.at, $0.id) < ($1.at, $1.id) }
+        return out.isEmpty ? nil : out
+    }
+    /// The finished bytes pass the same check other apps' files face, or nothing is written.
+    static func checked(_ data: Data) throws -> Data {
+        let p = conformance(feed: data)
+        guard p.isEmpty else { throw KitError.invalid(p) }
+        return data
+    }
+    /// An app name becomes a file name: one plain name, never a path.
+    public static func safeName(_ app: String) throws {
+        let t = app.trimmingCharacters(in: .whitespaces)
+        guard !t.isEmpty, !app.contains("/"), !app.contains(":"), t != ".", t != ".." else { throw KitError.invalid(["G1: app name must be one plain name, not \"\(app)\""]) }
+    }
+    /// The note the task manager shows: the app's own words, then its next step.
+    static func words(_ i: Item) -> String? {
+        let parts = [i.note, i.nextStep.map { "Next: " + $0 }].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: "\n")
+    }
+    /// Writes "<App> priorities.json" into `folder`, whole. By default the folder must already exist (a wrong folder name never starts a
+    /// new a cloud drive folder) and the file is written in place (cloud drives keep one file, no rename). The list is checked first.
+    /// `seconds`: the longest the disk may take. On a
+    /// time out this throws KitError.timedOut and the caller goes on; the write may still finish later. `before`: the app's own check
+    /// just before writing, such as Sample App single-writer guard; throw to stop the write.
+    public static func writeFeed(app: String, items: [Item], to folder: URL, readDoneAt: Date? = nil, doneSeen: DoneSeen? = nil,
+                                 extras: [String: Extra] = [:], open: Int? = nil, finished: [Finished] = [], pingEcho: DonePing? = nil,
+                                 capabilities: Set<String> = ["done"], removed: [Removed] = [], makeFolder: Bool = false, inPlace: Bool = true, seconds: Double = 10,
+                                 before: (@Sendable (URL) throws -> Void)? = nil, now: Date = .now) throws {
+        // Checked here first, so a bad list throws at once and never waits on the disk.
+        _ = try feed(app: app, items: items, readDoneAt: readDoneAt, doneSeen: doneSeen, extras: extras, open: open, finished: finished, pingEcho: pingEcho,
+                     capabilities: capabilities, removed: removed, now: now)
+        let build: @Sendable (Int) throws -> Data = { seq in
+            try feed(app: app, items: items, readDoneAt: readDoneAt, doneSeen: doneSeen, extras: extras, open: open, finished: finished, pingEcho: pingEcho,
+                     seq: seq, capabilities: capabilities, removed: removed, now: now)
+        }
+        let file = folder.appendingPathComponent("\(app) priorities.json")
+        // One queue per file: a write that ran past its limit still finishes before the next write to that file starts, so an older
+        // list can never land after a newer one. The caller still waits at most `seconds`.
+        let result: Result<Void, Error>? = limited(seconds, on: queue(for: file)) {
+            Result {
+                var isDir: ObjCBool = false
+                if !FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDir) || !isDir.boolValue {
+                    guard makeFolder else { throw KitError.noFolder(folder.path) }
+                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                }
+                try before?(file)
+                // F15: one more than the file already there, worked out on the file's own queue so two writes never share a number.
+                let data = try build(lastSeq(file) + 1)
+                try data.write(to: file, options: inPlace ? [] : .atomic)
+                // Read back: a write the disk cut short is written once more (F15; the reader also checks count and checksum).
+                if (try? Data(contentsOf: file)) != data { try data.write(to: file, options: inPlace ? [] : .atomic) }
+                // D9: "<App> sdk-update.txt" beside the feed says a newer SDK exists, for the app's own checks; gone once current.
+                let note = folder.appendingPathComponent("\(app) sdk-update.txt")
+                if let line = sdkUpdateLine { try? Data((line + "\n").utf8).write(to: note) }
+                else if FileManager.default.fileExists(atPath: note.path) { try? FileManager.default.removeItem(at: note) }
+            }
+        }
+        guard let result else { throw KitError.timedOut(folder.path) }
+        try result.get()
+    }
+
+    final class Box<T>: @unchecked Sendable { var value: T?; init() {} }
+    /// Runs `work` off this thread and waits at most `seconds`; nil when it took longer.
+    nonisolated(unsafe) static var queues: [String: DispatchQueue] = [:]
+    static let queuesLock = NSLock()
+    public static func queue(for file: URL) -> DispatchQueue {
+        queuesLock.lock(); defer { queuesLock.unlock() }
+        if let q = queues[file.path] { return q }
+        let q = DispatchQueue(label: "PriorityKit.write." + file.lastPathComponent); queues[file.path] = q; return q
+    }
+    /// Runs `work` on `queue` (a private serial queue, which never waits on the shared pool) and waits at most `seconds`.
+    public static func limited<T>(_ seconds: Double, on queue: DispatchQueue, _ work: @escaping @Sendable () -> T) -> T? {
+        let box = Box<T>(), done = DispatchSemaphore(value: 0)
+        queue.async { box.value = work(); done.signal() }
+        return done.wait(timeout: .now() + seconds) == .success ? box.value : nil
+    }
+    public static func limited<T>(_ seconds: Double, _ work: @escaping @Sendable () -> T) -> T? { limited(seconds, pool: .shared, work) }
+    /// `pool`: whose count of running reads this joins (tests use their own, so tests running at once never share a count).
+    static func limited<T>(_ seconds: Double, pool: Running, _ work: @escaping @Sendable () -> T) -> T? {
+        let box = Box<T>(), done = DispatchSemaphore(value: 0)
+        // Its own thread, never the shared global queue: that queue is capped near the CPU count, so many callers at once waited out
+        // their limit for no disk reason.
+        // At most `maxStuck` reads still running at once: a frozen drive never answers, so each call would leave one more thread
+        // behind for good. Past the cap a read answers nil at once, as a time-out would.
+        guard pool.enter() else { return nil }
+        Thread.detachNewThread { box.value = work(); pool.leave(); done.signal() }
+        return done.wait(timeout: .now() + seconds) == .success ? box.value : nil
+    }
+    /// How many reads may still be running (stuck) at once.
+    public static let maxStuck = 32
+    final class Running: @unchecked Sendable {
+        static let shared = Running()
+        var count = 0
+        let lock = NSLock()
+        func enter() -> Bool { lock.lock(); defer { lock.unlock() }; guard count < maxStuck else { return false }; count += 1; return true }
+        func leave() { lock.lock(); count -= 1; lock.unlock() }
+        var now: Int { lock.lock(); defer { lock.unlock() }; return count }
+    }
+    /// Reads still running now (stuck ones included).
+    public static var stuckNow: Int { Running.shared.now }
+
+    /// One thing the user checked off (or took back) in the task manager.
+    public struct Done: Codable, Equatable, Sendable {
+        public var id: String, at: Date, undone: Bool
+        public init(id: String, at: Date, undone: Bool) { self.id = id; self.at = at; self.undone = undone }
+        /// A missing "undone" means false.
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(String.self, forKey: .id); at = try c.decode(Date.self, forKey: .at)
+            undone = try c.decodeIfPresent(Bool.self, forKey: .undone) ?? false
+        }
+    }
+    /// One entry that may be broken: a bad entry is skipped, never the whole file.
+    struct MaybeDone: Decodable { var done: Done?; init(from decoder: Decoder) throws { done = try? Done(from: decoder) } }
+    struct DoneFile: Decodable {
+        var format: String, app: String, written: Date, feedWritten: Date?, feedCount: Int?, count: Int?, items: [Done], ping: DonePing?
+        var latestSdk: LatestSDK?
+        enum CodingKeys: String, CodingKey { case format, app, written, feedWritten, feedCount, count, items, ping, latestSdk }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            format = try c.decode(String.self, forKey: .format); app = try c.decode(String.self, forKey: .app)
+            written = try c.decode(Date.self, forKey: .written)
+            feedWritten = try? c.decodeIfPresent(Date.self, forKey: .feedWritten); feedCount = try? c.decodeIfPresent(Int.self, forKey: .feedCount)
+            count = try? c.decodeIfPresent(Int.self, forKey: .count)
+            ping = try? c.decodeIfPresent(DonePing.self, forKey: .ping)
+            latestSdk = try? c.decodeIfPresent(LatestSDK.self, forKey: .latestSdk)
+            // The list itself must be a list; bad entries are skipped.
+            items = try c.decode([MaybeDone].self, forKey: .items).compactMap(\.done)
+        }
+    }
+
+    /// Whether a file's bytes are on this device now. A cloud file that is only online (cloud drives) is not opened, since opening it
+    /// blocks while it downloads; the kit asks for it instead and reads it next time.
+    public static func isLocal(_ url: URL) -> Bool {
+        guard let v = try? url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]) else { return false }
+        if v.isUbiquitousItem != true { return true }
+        return v.ubiquitousItemDownloadingStatus == .current
+    }
+    /// The newest "Done for <App>.json" under any Mac's folder in `macs` (<shared folder>/Task Manager/), or straight in a picked
+    /// folder, or nil. Files that are not on this device yet are asked for and skipped; if one of them was changed after the newest
+    /// file that is here, nil is returned (wait for it rather than act on an older list).
+    public static func readDone(app: String, macs: URL, isLocal: @escaping @Sendable (URL) -> Bool = PriorityKit.isLocal,
+                                seconds: Double = 10) -> (written: Date, items: [Done])? {
+        // Never longer than `seconds` on the disk.
+        readDoneList(app: app, macs: macs, isLocal: isLocal, seconds: seconds).map { ($0.written, $0.items) }
+    }
+    /// The whole Done file: also which feed it answered (feedWritten, feedCount) and its own count, so the app can show a red notice
+    /// when counts don't match.
+    public struct DoneList: Sendable, Equatable {
+        public var written: Date, items: [Done], feedWritten: Date?, feedCount: Int?, count: Int?
+        /// D8 (SDK 1.6): the task manager's check mark in that file; the next feed() sends it back by itself.
+        public var ping: DonePing? = nil
+        /// D9 (SDK 1.8): the newest SDK the task manager knows of. `PriorityKit.sdkUpdate` says whether it is newer than this copy.
+        public var latestSdk: LatestSDK? = nil
+        /// Which file was read. When two Macs' files were written in the same second, the later path in sort order wins.
+        public var file: URL
+    }
+    public static func readDoneList(app: String, macs: URL, isLocal: @escaping @Sendable (URL) -> Bool = PriorityKit.isLocal,
+                                    seconds: Double = 10) -> DoneList? {
+        limited(seconds) { scanDone(app: app, macs: macs, isLocal: isLocal) }.flatMap { $0 }
+    }
+    typealias Found = DoneList
+    static func scanDone(app: String, macs: URL, isLocal: (URL) -> Bool) -> Found? {
+        let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601
+        let fm = FileManager.default
+        let files = (((try? fm.contentsOfDirectory(atPath: macs.path)) ?? []).compactMap { (device: String) -> URL? in
+            deviceSubfolder.map { macs.appendingPathComponent(device).appendingPathComponent($0).appendingPathComponent("Done for \(app).json") }
+        } + [macs.appendingPathComponent("Done for \(app).json")]).filter { fm.fileExists(atPath: $0.path) }
+        var waiting: Date? = nil
+        var read: [(file: DoneFile, url: URL)] = []
+        for f in files {
+            if isLocal(f) {
+                if let data = try? Data(contentsOf: f), let file = try? d.decode(DoneFile.self, from: data) { read.append((file, f)) }
+            } else {
+                try? fm.startDownloadingUbiquitousItem(at: f)
+                let changed = (try? f.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantFuture
+                waiting = max(waiting ?? .distantPast, changed)
+            }
+        }
+        guard let pick = read.filter({ $0.file.format == doneFormat && $0.file.app == app })
+            .max(by: { ($0.file.written, $0.url.path) < ($1.file.written, $1.url.path) }) else { return nil }
+        let newest = pick.file
+        if let w = waiting, w > newest.written { return nil }
+        notePing(newest.ping, app: app); noteLatest(newest.latestSdk)
+        return DoneList(written: newest.written, items: newest.items, feedWritten: newest.feedWritten, feedCount: newest.feedCount, count: newest.count,
+                        ping: newest.ping, latestSdk: newest.latestSdk, file: pick.url)
+    }
+    /// What to do with the done list: ids to finish now and ids to reopen. `alreadyHandled` holds "id|at" keys the app already
+    /// acted on, so each check-off is acted on once.
+    /// Only each id's latest entry counts; at the same moment an undo wins over a check-off.
+    /// `finishedHere`: ids this app finished because of a Done file. When given, only those are reopened on an undo (done-file spec:
+    /// reopen only what the file finished). nil reopens every undone id, as before.
+    public static func actions(_ done: [Done], alreadyHandled: Set<String>, finishedHere: Set<String>? = nil) -> (finish: [String], reopen: [String]) {
+        var latest: [String: Done] = [:], order: [String] = []
+        for d in done {
+            guard let old = latest[d.id] else { latest[d.id] = d; order.append(d.id); continue }
+            if d.at > old.at || (d.at == old.at && d.undone) { latest[d.id] = d }
+        }
+        var finish: [String] = [], reopen: [String] = []
+        for id in order {
+            let d = latest[id]!
+            if alreadyHandled.contains(key(d)) || alreadyHandled.contains(secondsKey(d)) { continue }
+            if d.undone { if finishedHere?.contains(id) ?? true { reopen.append(id) } } else { finish.append(id) }
+        }
+        return (finish, reopen)
+    }
+    /// "id|milliseconds", plus "|undone" for an undo.
+    public static func key(_ d: Done) -> String { d.id + "|" + String(Int64((d.at.timeIntervalSince1970 * 1000).rounded())) + (d.undone ? "|undone" : "") }
+    /// The first kit's key (seconds), still honored so apps that saved those keys don't act twice.
+    static func secondsKey(_ d: Done) -> String { d.id + "|" + String(Int(d.at.timeIntervalSince1970)) + (d.undone ? "|undone" : "") }
+
+    public enum KitError: Error, Equatable { case invalid([String]), noFolder(String), timedOut(String) }
+
+    /// A folder the user picks once in your app (with .fileImporter, folders only), such as one in iCloud Drive, to share through
+    /// with apps from any company. Save what they picked, then pass `url()` as the folder to writeFeed(to:) and readDone(macs:).
+    public enum SharedFolder {
+        public static let key = "priorityKitSharedFolder"
+        @discardableResult public static func save(_ url: URL, _ d: UserDefaults = .standard) -> Bool {
+            #if os(macOS)
+            let data = try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+            #else
+            let data = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+            #endif
+            guard let data else { return false }
+            d.set(data, forKey: key); return true
+        }
+        public static func url(_ d: UserDefaults = .standard) -> URL? {
+            guard let data = d.data(forKey: key) else { return nil }
+            var stale = false
+            #if os(macOS)
+            let opts: URL.BookmarkResolutionOptions = .withSecurityScope
+            #else
+            let opts: URL.BookmarkResolutionOptions = []
+            #endif
+            guard let url = try? URL(resolvingBookmarkData: data, options: opts, relativeTo: nil, bookmarkDataIsStale: &stale) else { return nil }
+            _ = url.startAccessingSecurityScopedResource()
+            if stale { save(url, d) }
+            return url
+        }
+        public static func clear(_ d: UserDefaults = .standard) { d.removeObject(forKey: key) }
+    }
+}

@@ -1,0 +1,46 @@
+import Foundation
+
+/// What priorityctl reports: every shared file under a shared folder, checked against the
+/// spec, and each feed's SDK and protocol. Reads one level of <shared folder>/ and its "Task Manager" folder only; never scans wider,
+/// and prints ids and rule numbers, never a title.
+public extension PriorityKit {
+    struct FileReport: Sendable, Equatable { public var path: String, problems: [String] }
+    struct VersionLine: Sendable, Equatable { public var app: String, mac: String, sdk: String?, route: String?, protocolVersion: Int?, seq: Int?, behind: Bool }
+
+    /// The shared files under `macs`: feeds, done files and calendar requests.
+    static func sharedFiles(macs: URL) -> [URL] {
+        let fm = FileManager.default
+        var out: [URL] = []
+        for mac in ((try? fm.contentsOfDirectory(atPath: macs.path)) ?? []).sorted() {
+            let dir = macs.appendingPathComponent(mac)
+            for sub in [dir] + [deviceSubfolder].compactMap({ $0 }).map({ dir.appendingPathComponent($0) }) {
+                for name in ((try? fm.contentsOfDirectory(atPath: sub.path)) ?? []).sorted()
+                where name.hasSuffix(" priorities.json") || (name.hasPrefix("Done for ") && name.hasSuffix(".json")) {
+                    out.append(sub.appendingPathComponent(name))
+                }
+                for app in ((try? fm.contentsOfDirectory(atPath: sub.path)) ?? []).sorted() {
+                    let c = sub.appendingPathComponent(app).appendingPathComponent("calendar-requests.json")
+                    if fm.fileExists(atPath: c.path) { out.append(c) }
+                }
+            }
+        }
+        return out
+    }
+    /// doctor: every shared file and what's wrong with it (empty problems: it follows the spec).
+    static func doctor(macs: URL) -> [FileReport] {
+        sharedFiles(macs: macs).map { u in
+            guard let d = try? Data(contentsOf: u) else { return FileReport(path: u.path, problems: ["cannot be read"]) }
+            return FileReport(path: u.path, problems: conformance(file: d))
+        }
+    }
+    /// versions: each feed's SDK, route, protocol and seq; `behind` when its version is older than this SDK's or missing.
+    static func versions(macs: URL) -> [VersionLine] {
+        sharedFiles(macs: macs).filter { $0.lastPathComponent.hasSuffix(" priorities.json") }.compactMap { u in
+            guard let d = try? Data(contentsOf: u), let top = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return nil }
+            let sdk = top["sdk"] as? [String: Any], v = sdk?["version"] as? String
+            return VersionLine(app: (top["app"] as? String) ?? u.lastPathComponent, mac: u.deletingLastPathComponent().lastPathComponent,
+                               sdk: v, route: sdk?["route"] as? String, protocolVersion: (top["protocolVersion"] as? NSNumber)?.intValue,
+                               seq: (top["seq"] as? NSNumber)?.intValue, behind: v.map { $0.compare(version, options: .numeric) == .orderedAscending } ?? true)
+        }
+    }
+}

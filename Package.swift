@@ -1,0 +1,28 @@
+// swift-tools-version: 6.0
+// The PriorityKit SDK (module ForemostSDK; the same code is also importable as PriorityKit, its first name, so apps that copied it
+// keep building). How any app hands its to-dos to the task manager and hears back what was done there.
+// No dependencies, so any app can add it by path or git.
+import PackageDescription
+
+let package = Package(
+    name: "PriorityKit",
+    platforms: [.macOS(.v14), .iOS(.v17)],
+    // Split so an app adds only what it needs:
+    // PriorityKit is the core (feed, done file, calendar requests, the rules and their checks); ForemostLinks and ForemostTwoWay are
+    // optional; ForemostSDK brings all three.
+    products: [.library(name: "ForemostSDK", targets: ["ForemostSDK"]), .library(name: "PriorityKit", targets: ["PriorityKit"]),
+               .library(name: "ForemostLinks", targets: ["ForemostLinks"]), .library(name: "ForemostTwoWay", targets: ["ForemostTwoWay"]),
+               .executable(name: "foremost-check", targets: ["foremost-check"]), .executable(name: "priorityctl", targets: ["priorityctl"]),
+               .executable(name: "sample-source", targets: ["sample-source"]), .executable(name: "sample-reader", targets: ["sample-reader"])],
+    targets: [
+        .target(name: "PriorityKit"),
+        .target(name: "ForemostLinks", dependencies: ["PriorityKit"]),
+        .target(name: "ForemostTwoWay", dependencies: ["PriorityKit"]),
+        .target(name: "ForemostSDK", dependencies: ["PriorityKit", "ForemostLinks", "ForemostTwoWay"]),
+        .executableTarget(name: "foremost-check", dependencies: ["PriorityKit"]),
+        .executableTarget(name: "priorityctl", dependencies: ["PriorityKit", "ForemostTwoWay"]),
+        .executableTarget(name: "sample-source", dependencies: ["ForemostSDK"]),
+        .executableTarget(name: "sample-reader", dependencies: ["PriorityKit"]),
+        .testTarget(name: "PriorityKitTests", dependencies: ["PriorityKit", "ForemostLinks", "ForemostTwoWay"]),
+    ]
+)

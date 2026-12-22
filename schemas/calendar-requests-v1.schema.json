@@ -1,0 +1,58 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "calendar-requests-v1",
+ "title": "calendar-requests.json: fixed-time events an app asks the task manager to put on the calendar (owner: PriorityKit SPEC.md part 3, rules C1 to C2)",
+ "type": "object",
+ "required": [
+  "format",
+  "app",
+  "items"
+ ],
+ "properties": {
+  "format": {
+   "const": "calendar-requests-v1"
+  },
+  "app": {
+   "type": "string",
+   "minLength": 1
+  },
+  "items": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": [
+     "id",
+     "title",
+     "start",
+     "end"
+    ],
+    "properties": {
+     "id": {
+      "type": "string",
+      "minLength": 1
+     },
+     "title": {
+      "type": "string",
+      "minLength": 1
+     },
+     "start": {
+      "type": "string"
+     },
+     "end": {
+      "type": "string"
+     },
+     "place": {
+      "type": "string"
+     },
+     "link": {
+      "type": "string",
+      "description": "C2: a link that is not https, http or zoommtg is dropped by the reader; the item still counts, so the schema does not reject it"
+     },
+     "note": {
+      "type": "string"
+     }
+    }
+   }
+  }
+ }
+}

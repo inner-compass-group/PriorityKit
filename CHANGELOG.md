@@ -1,0 +1,22 @@
+# Changelog
+
+Versions follow semantic versioning: the middle number for new calls or optional fields, the last for fixes. Format names (`priority-feed-v1` and the others) never change meaning; a breaking change gets a `-v2` format.
+
+## 1.8.0
+- D9: done files name the newest SDK (`latestSdk`); `sdkUpdate` and `sdkUpdateLine`; `writeFeed` leaves `<App> sdk-update.txt` while behind; `priorityctl validate` and `foremost-check` fail with "SDK behind".
+
+## 1.7.0
+- F15: `seq`, `count` and `checksum` in every feed; readers hold a list that is older, cut short, or loses most items at once.
+- F16: `protocolVersion` and `capabilities`. F17: `removed` items.
+- `priorityctl` (validate, doctor, versions, ping). PROTOCOL-SEMANTICS.md and DATA-OWNERSHIP.md.
+
+## 1.6.0
+- F13: every feed names the SDK that wrote it. D8 and F14: a round-trip check echoed in the next feed.
+
+## 1.5.0
+- F12: `finishedHere`, to-dos finished inside the source app.
+
+## Earlier
+- Feeds, done files, calendar requests, links, pings, hand-offs and ranks; the conformance checker.
+
+First public release: 1.8.0. The field `restricted` (F5) had another name before the public release; the reference task manager reads both.

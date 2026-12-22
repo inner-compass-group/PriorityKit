@@ -1,0 +1,29 @@
+{
+  "format": "priority-feed-v1",
+  "app": "Example",
+  "written": "2026-12-22T06:00:00-07:00",
+  "open": 1,
+  "items": [
+    {
+      "id": "a1",
+      "title": "Do the thing",
+      "priority": 2,
+      "flagged": true,
+      "flagDate": "2026-12-23"
+    }
+  ],
+  "finishedHere": [
+    {
+      "id": "a0",
+      "at": "2026-12-22T05:00:00-07:00"
+    }
+  ],
+  "sdk": {
+    "name": "PriorityKit",
+    "version": "1.6.0"
+  },
+  "pingEcho": {
+    "id": "ping-20261222-0900",
+    "at": "2026-12-22T09:00:00-07:00"
+  }
+}

@@ -1,0 +1,1 @@
+{"format":"calendar-requests-v1","app":"Example","items":[{"id":"c1","title":"Block","start":"x","end":"y","link":"javascript:alert(1)"}]}

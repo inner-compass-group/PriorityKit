@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "priority-done-v1",
+  "title": "Done for <App>.json: what was finished or reopened in the task manager (owner: PriorityKit SPEC.md part 2, rules D1 to D6)",
+  "type": "object",
+  "required": [
+    "format",
+    "app",
+    "written",
+    "items"
+  ],
+  "properties": {
+    "format": {
+      "const": "priority-done-v1"
+    },
+    "app": {
+      "type": "string",
+      "minLength": 1
+    },
+    "written": {
+      "type": "string"
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "feedCount": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "feedWritten": {
+      "type": "string"
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "undone": {
+            "type": "boolean"
+          },
+          "at": {
+            "type": "string",
+            "minLength": 10
+          }
+        }
+      }
+    },
+    "ping": {
+      "description": "D8 (SDK 1.6): the task manager's round-trip check; the app's SDK echoes it as pingEcho.",
+      "type": "object",
+      "required": [
+        "id",
+        "at"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "at": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "latestSdk": {
+      "description": "D9 (SDK 1.8): the newest SDK the task manager knows",
+      "type": "object",
+      "required": [
+        "version",
+        "tag"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+        },
+        "tag": {
+          "type": "string",
+          "minLength": 1
+        },
+        "notes": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}
