@@ -28,11 +28,15 @@ public enum PriorityKit {
         /// F18 (SDK 1.9): the app's revision of this item, changed whenever the app changes it, so a request based on an older read is
         /// answered "conflict" (A6). Optional.
         public var rev: String?
+        /// F21 (SDK 1.9.1): when the app will start it (a snooze it applied, or its own start date), and the day it is planned for (a
+        /// plan it applied), so the task manager shows what the app did with a request. Optional.
+        public var start: Date?, planned: Date?
         public init(id: String, title: String, priority: Int, deadline: Date? = nil, goal: Date? = nil, minutes: Int? = nil,
-                    nextStep: String? = nil, note: String? = nil, link: URL? = nil, group: String? = nil, rank: Int? = nil, restricted: Bool? = nil, rev: String? = nil) {
+                    nextStep: String? = nil, note: String? = nil, link: URL? = nil, group: String? = nil, rank: Int? = nil, restricted: Bool? = nil, rev: String? = nil,
+                    start: Date? = nil, planned: Date? = nil) {
             self.id = id; self.title = title; self.priority = priority; self.deadline = deadline; self.goal = goal
             self.minutes = minutes; self.nextStep = nextStep; self.note = note; self.link = link; self.group = group
-            self.rank = rank; self.restricted = restricted; self.rev = rev
+            self.rank = rank; self.restricted = restricted; self.rev = rev; self.start = start; self.planned = planned
         }
     }
 
@@ -53,7 +57,7 @@ public enum PriorityKit {
 
     struct FeedItem: Codable {
         var id: String, title: String, priority: Int, due: Date?, flagged: Bool, flagDate: Date?, minutes: Int?, note: String?, link: String?, group: String?
-        var rank: Int?, restricted: Bool?, rev: String?
+        var rank: Int?, restricted: Bool?, rev: String?, start: Date?, planned: Date?
     }
     /// The Done file an app last read and how many items it held, so both apps can match counts.
     public struct DoneSeen: Codable, Equatable, Sendable {
@@ -171,7 +175,7 @@ public enum PriorityKit {
         guard p.isEmpty else { throw KitError.invalid(p) }
         let rows = items.map { FeedItem(id: $0.id, title: $0.title, priority: $0.priority, due: $0.deadline, flagged: $0.goal != nil,
                                         flagDate: $0.goal, minutes: $0.minutes, note: words($0), link: $0.link?.absoluteString, group: $0.group,
-                                        rank: $0.rank, restricted: $0.restricted, rev: $0.rev) }
+                                        rank: $0.rank, restricted: $0.restricted, rev: $0.rev, start: $0.start, planned: $0.planned) }
         let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; e.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try e.encode(FeedFile(format: feedFormat, app: app, written: now, readDoneAt: readDoneAt, doneSeen: doneSeen, open: open ?? rows.count, items: rows,
                                                     finishedHere: finished.isEmpty ? nil : finishedList(finished, open: items, now: now),

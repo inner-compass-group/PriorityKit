@@ -15,7 +15,7 @@ is never dressed up as a good one). Standard library only, Python 3.8 or newer.
 """
 import hashlib, json, os, sys, time
 
-SDK_VERSION = "1.9.0"  # the newest RELEASED SDK (tag sdk/PriorityKit/v1.9.0); checked by Tools/python-helper-test.sh
+SDK_VERSION = "1.10.1"  # the newest RELEASED SDK (tag sdk/PriorityKit/v1.10.1); checked by Tools/python-helper-test.sh
 FORMAT = "priority-feed-v1"
 
 
@@ -82,6 +82,87 @@ def stamp(path, by=None, previous_seq=None):
         fh.write(data)
         fh.truncate()
     return []
+
+
+# --- Requests from the task manager (SDK 1.9 A1 to A9; Python side added in 1.9.1) ---
+KINDS = {"complete", "reopen", "snooze", "plan", "estimate"}
+
+
+def _when(text):
+    import datetime
+    try:
+        return datetime.datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def read_changes(app, macs):
+    """The newest "Actions for <App>.json" for this app: from each device folder's "Task Manager" folder, or straight in `macs`.
+    Returns the list of requests (dicts), or [] when there is none. A file for another app or with a bad format is skipped."""
+    import os
+    name = f"Actions for {app}.json"
+    paths = [os.path.join(macs, d, "Task Manager", name) for d in sorted(os.listdir(macs)) if os.path.isdir(os.path.join(macs, d))] if os.path.isdir(macs) else []
+    paths.append(os.path.join(macs, name))
+    best = None
+    for p in paths:
+        try:
+            with open(p, encoding="utf-8") as fh:
+                f = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        w = _when(f.get("written"))
+        if f.get("format") != "priority-action-v1" or f.get("app") != app or w is None or not isinstance(f.get("changes"), list):
+            continue
+        if best is None or (w, p) > (best[0], best[1]):
+            best = (w, p, f["changes"])
+    return best[2] if best else []
+
+
+def planned_day(change):
+    """A9: the planned day as a date, from `day` when sent (the sender's own calendar day), else the day `date` falls on here."""
+    import datetime
+    d = change.get("day")
+    if isinstance(d, str):
+        try:
+            return datetime.date.fromisoformat(d)
+        except ValueError:
+            pass
+    w = _when(change.get("date")) if change.get("date") else None
+    return w.astimezone().date() if w else None
+
+
+def answer(changes, answered, current, apply, now=None):
+    """The app's side, all rules at once, as PriorityKit.answer does. `answered`: acks already sent. `current(id)`: None when the app has
+    no such item, else {"rev": ...}. `apply(change)`: None when applied, else the reason it could not be. Returns the acks for "acks"."""
+    import datetime
+    at = now or datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    old = {a.get("op"): a for a in answered or []}
+    out, seen = [], set()
+    for c in changes:
+        op = c.get("op")
+        if op in seen:
+            continue
+        seen.add(op)
+        if op in old:
+            out.append(old[op]); continue
+        kind = c.get("kind")
+        bad = None
+        if kind not in KINDS:
+            bad = f"unknown kind {kind}"
+        elif kind == "snooze" and not c.get("date"):
+            bad = "snooze needs a date"
+        elif kind == "estimate" and not (isinstance(c.get("minutes"), int) and c["minutes"] > 0):
+            bad = "estimate needs minutes above 0"
+        if bad:
+            out.append({"op": op, "result": "rejected", "at": at, "reason": bad}); continue
+        item = current(c.get("id"))
+        if item is None:
+            out.append({"op": op, "result": "rejected", "at": at, "reason": f"no item {c.get('id')}"}); continue
+        if c.get("baseRev") is not None and item.get("rev") != c["baseRev"]:
+            out.append({"op": op, "result": "conflict", "at": at, "reason": "changed in the app since it was read", "rev": item.get("rev")}); continue
+        why = apply(c)
+        out.append({"op": op, "result": "applied", "at": at} if why is None else {"op": op, "result": "rejected", "at": at, "reason": why})
+    return out
 
 
 if __name__ == "__main__":

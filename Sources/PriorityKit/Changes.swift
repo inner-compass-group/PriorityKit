@@ -24,9 +24,23 @@ public extension PriorityKit {
         public var minutes: Int?
         /// A6: the item's `rev` when the task manager read it; nil skips the check.
         public var baseRev: String?
+        /// A9 (SDK 1.9.1): for plan, the calendar day as the sender saw it, "YYYY-MM-DD". `date` is that day's local midnight as an instant,
+        /// which a reader in another zone (or one that reads it as UTC) can see as the day before.
+        public var day: String?
         public var known: ChangeKind? { ChangeKind(rawValue: kind) }
         public init(op: String = PriorityKit.newOp(), kind: ChangeKind, id: String, at: Date = .now, date: Date? = nil, minutes: Int? = nil, baseRev: String? = nil) {
+            self.init(op: op, kind: kind, id: id, at: at, date: date, minutes: minutes, baseRev: baseRev, calendar: .current)
+        }
+        /// As above, with the calendar whose day a plan names (A9); the one above uses this Mac's.
+        public init(op: String = PriorityKit.newOp(), kind: ChangeKind, id: String, at: Date = .now, date: Date? = nil, minutes: Int? = nil, baseRev: String? = nil,
+                    calendar: Calendar) {
             self.op = op; self.kind = kind.rawValue; self.id = id; self.at = at; self.date = date; self.minutes = minutes; self.baseRev = baseRev
+            if kind == .plan, let date { day = PriorityKit.dayText(date, calendar: calendar) }
+        }
+        /// The planned day as local midnight in the reader's calendar: from `day` when sent, else the day `date` falls on here.
+        public func plannedDay(calendar: Calendar = .current) -> Date? {
+            if let day, let d = PriorityKit.day(day, calendar: calendar) { return d }
+            return date.map { calendar.startOfDay(for: $0) }
         }
         public init(op: String, rawKind: String, id: String, at: Date) { self.op = op; self.kind = rawKind; self.id = id; self.at = at }
     }
@@ -46,6 +60,18 @@ public extension PriorityKit {
     }
 
     static func newOp() -> String { "op-" + UUID().uuidString.lowercased() }
+    /// "2026-12-23" for the day `date` falls on in `calendar`.
+    static func dayText(_ date: Date, calendar: Calendar = .current) -> String {
+        let c = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+    }
+    /// Local midnight of "YYYY-MM-DD" in `calendar`, or nil when it is not such a day.
+    static func day(_ text: String, calendar: Calendar = .current) -> Date? {
+        let p = text.split(separator: "-").compactMap { Int($0) }
+        guard p.count == 3, text.count == 10, (1...12).contains(p[1]), (1...31).contains(p[2]) else { return nil }
+        guard let d = calendar.date(from: DateComponents(year: p[0], month: p[1], day: p[2])), calendar.component(.day, from: d) == p[2] else { return nil }
+        return d
+    }
 
     struct ChangesFile: Codable {
         var format: String, app: String, written: Date, seq: Int?, count: Int, changes: [Change]
@@ -178,6 +204,7 @@ public extension PriorityKit {
             if date(c["at"]) == nil { out.append("A2/G2: \(name) at is missing or not an ISO 8601 date") }
             guard let kind = ChangeKind(rawValue: (c["kind"] as? String) ?? "") else { out.append("A2: \(name) kind must be one of \(ChangeKind.allCases.map(\.rawValue).joined(separator: ", "))"); continue }
             if c["date"] != nil && date(c["date"]) == nil { out.append("G2: \(name) date is not an ISO 8601 date") }
+            if let d = c["day"] { if (d as? String).flatMap({ PriorityKit.day($0) }) == nil { out.append("A9: \(name) day is not YYYY-MM-DD") } }
             if c["minutes"] != nil, (whole(c["minutes"]) ?? 0) <= 0 { out.append("A3: \(name) minutes must be a positive whole number") }
             if c["baseRev"] != nil && ((c["baseRev"] as? String) ?? "").isEmpty { out.append("A6: \(name) baseRev must be a non-empty text") }
             switch kind {

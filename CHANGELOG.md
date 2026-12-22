@@ -2,6 +2,9 @@
 
 Versions follow semantic versioning: the middle number for new calls or optional fields, the last for fixes. Format names (`priority-feed-v1` and the others) never change meaning; a breaking change gets a `-v2` format.
 
+## 1.10.1
+- 1.10.1 (with 1.10.0): feed items may carry start and planned (F21); plan requests carry the sender's calendar day (A9, Change.plannedDay); Python helper reads and answers requests (read_changes, planned_day, answer).
+
 ## 1.9.0
 - Changes flow back: the task manager sends a new start (snooze) or planned day to apps that list acceptsActions; apps answer in acks (applied, rejected, conflict) and give each item a rev. SPEC part 8, rules A1 to A8.
 

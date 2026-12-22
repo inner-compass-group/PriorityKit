@@ -63,6 +63,7 @@ Versions: a format name never changes meaning. A new required field or a changed
 * **F18.** `rev` on an item (optional, SDK 1.9): your app's revision of it, any text of 1 to 200 characters that changes whenever your app changes the item. A request based on an older `rev` is answered `conflict` (A6).
 * **F19.** `acceptsActions` (optional, SDK 1.9): the kinds of request your app applies, from `complete`, `reopen`, `snooze`, `plan`, `estimate`, each once. When it lists any, `capabilities` includes `"actions"`.
 * **F20.** `acks` (optional, SDK 1.9): your answers, `[{"op": "op-...", "result": "applied", "at": "...", "reason": "...", "rev": "..."}]`, one per op still in "Actions for <App>.json", `result` one of `applied`, `rejected`, `conflict`.
+* **F21.** `start` and `planned` (optional, SDK 1.9.1): when your app will start the item (a snooze it applied, or its own start date) and the day it is planned for (a plan it applied), ISO 8601. the task manager shows them, so a request's result is seen on the item itself.
 * Extra top-level fields of your own are allowed (G3); the names above are reserved.
 
 ## 2. Done file: `Done for <App>.json` (`priority-done-v1`)
@@ -197,4 +198,5 @@ When the user snoozes one of your items in the task manager, gives it a day, cha
 * **A6.** When a change has `baseRev` and your item's `rev` is different, don't apply it: answer `conflict` with your current `rev`. the task manager reads the item again and asks again if it still should.
 * **A7.** the task manager keeps each request in the file until your answer arrives (`PriorityKit.outbox`), and after 7 days with no answer shows it as not answered and drops it.
 * **A8.** the task manager sends only kinds your feed lists in `acceptsActions` (F19). A request for an item your app doesn't have is answered `rejected`.
+* **A9.** A plan request also carries `day`, the planned calendar day as the sender saw it, `"YYYY-MM-DD"` (SDK 1.9.1). Use `day` when it is there: `date` is that day's midnight in the sender's zone, which reads as the day before in a zone west of it or when read as UTC. `Change.plannedDay()` does this.
 
