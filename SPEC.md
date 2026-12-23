@@ -108,7 +108,9 @@ the task manager is the only app that writes to the user's calendars. Ask it for
 * **C1.** Every item has a stable `id` unique in the file, a non-empty `title`, and `end` after `start`.
 * **C2.** `link`, when present, is `https`, `http` or `zoommtg`; anything else is dropped.
 * **C3.** (The task manager's duty, tested there.) A title or note mentioning a password, passcode or "private" is not placed (G6).
-* **C4.** (The task manager's duty, tested there.) The file is the whole list: an item that leaves it is taken off the calendar. the task manager never places the same thing twice, nor beside the same event already there.
+* **C4.** (The task manager's duty, tested there.) The file is the whole list: an item that leaves it is taken off the calendar. The task manager never places the same thing twice, nor beside the same event already there.
+* **C5.** Before writing calendar-requests.json over a whole one, keep that one as `calendar-requests.json.last-good`, written in place like the list (never a temp file renamed in, G5). A reader that can't parse the list reads the last-good copy instead (SDK 1.10.2; `writeCalendarRequests` does it).
+* **C6.** Optional, each right when given (SDK 1.11): `seq`, a whole number that rises with each write; `count`, the number of items; `removed`, the ids taken back on purpose since the last list (never also listed). The task manager reads a file whose count doesn't match as cut short (C5's last-good copy instead), ignores a list with a lower seq than one already read, and never counts an id in `removed` toward a sudden drop. `writeCalendarRequests(app:items:removed:to:)` writes all three.
 
 ## 4. Links: `icgforemost://`
 

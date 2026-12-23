@@ -5,7 +5,7 @@ import Foundation
 /// rule number. Empty means the file follows the spec.
 public extension PriorityKit {
     /// The SDK's own version. Raise the middle number for a new call, the last for a fix; the first only with a -v2 format.
-    static let version = "1.10.1"
+    static let version = "1.11.0"
 
     /// A feed ("<App> priorities.json"). Rules F1 to F7, F11, F12 and G2.
     static func conformance(feed data: Data) -> [String] {
@@ -155,6 +155,14 @@ public extension PriorityKit {
             else { out.append("C1/G2: \(name) needs ISO 8601 start and end") }
             if let l = i["link"], !["https", "http", "zoommtg"].contains(URL(string: l as? String ?? "")?.scheme?.lowercased() ?? "") { out.append("C2: \(name) link must be https, http or zoommtg") }
         }
+        // C6 (SDK 1.11): seq, count and removed, each optional, each right when given.
+        if let v = top["seq"], (whole(v) ?? 0) < 1 { out.append("C6: seq must be a whole number of 1 or more") }
+        if let v = top["count"], whole(v) != items.count { out.append("C6: count is \(whole(v).map(String.init) ?? "not a number") but the file holds \(items.count) items") }
+        if let r = top["removed"] {
+            if let list = r as? [String] {
+                for id in list where ids.contains(id) { out.append("C6: \(id) is both listed and removed") }
+            } else { out.append("C6: removed must be a list of ids") }
+        }
         return out
     }
 
@@ -168,6 +176,11 @@ public extension PriorityKit {
         }
     }
 
+}
+
+/// Shared checks, public one by one in a plain extension (a source app, Dec 22 2026: "'public' modifier is redundant" four times
+/// inside the public extension above, shown in every app's build).
+extension PriorityKit {
     /// A JSON null is the same as a missing field (G3).
     public static func bare(_ d: [String: Any]) -> [String: Any] { d.filter { !($0.value is NSNull) } }
     /// No regex literal: Swift 5 mode rejects `/.../` without a flag.
@@ -217,21 +230,47 @@ public extension PriorityKit {
         guard p.isEmpty else { throw KitError.invalid(p) }
         return data
     }
+    /// The file with C6's seq, count and removed (the ids taken back on purpose since the last list), checked first.
+    static func calendarRequests(app: String, items: [CalendarRequest], removed: [String], seq: Int) throws -> Data {
+        guard var top = try JSONSerialization.jsonObject(with: calendarRequests(app: app, items: items)) as? [String: Any] else { throw KitError.invalid(["C1: not a JSON object"]) }
+        top["seq"] = seq; top["count"] = items.count
+        var seen = Set(items.map(\.id)); let gone = removed.filter { seen.insert($0).inserted }
+        if !gone.isEmpty { top["removed"] = gone }
+        let data = try JSONSerialization.data(withJSONObject: top, options: [.prettyPrinted, .sortedKeys])
+        let p = conformance(calendar: data)
+        guard p.isEmpty else { throw KitError.invalid(p) }
+        return data
+    }
     /// Writes "calendar-requests.json" into `folder` whole, in place, with the same limits as writeFeed (G4, G5).
     static func writeCalendarRequests(app: String, items: [CalendarRequest], to folder: URL, seconds: Double = 10) throws {
+        try writeCalendarRequests(app: app, items: items, stamped: nil, to: folder, seconds: seconds)
+    }
+    /// C6 (SDK 1.11): the same, numbered (seq one past the file already there) and counted, with the ids taken back on purpose
+    /// since the last list, so the task manager tells a cancel from a list that lost its events.
+    static func writeCalendarRequests(app: String, items: [CalendarRequest], removed: [String], to folder: URL, seconds: Double = 10) throws {
+        try writeCalendarRequests(app: app, items: items, stamped: removed, to: folder, seconds: seconds)
+    }
+    internal static func writeCalendarRequests(app: String, items: [CalendarRequest], stamped removed: [String]?, to folder: URL, seconds: Double) throws {
         try safeName(app)
-        let data = try calendarRequests(app: app, items: items)
         let file = folder.appendingPathComponent("calendar-requests.json")
+        let data = try removed.map { try calendarRequests(app: app, items: items, removed: $0, seq: lastSeq(file) + 1) } ?? calendarRequests(app: app, items: items)
         let result: Result<Void, Error>? = limited(seconds, on: queue(for: file)) {
             Result {
                 var isDir: ObjCBool = false
                 guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDir), isDir.boolValue else { throw KitError.noFolder(folder.path) }
+                // C5 (SDK 1.10.2): the file it replaces, when whole, is kept first as "calendar-requests.json.last-good", also in place
+                // (never a temp file renamed in: G5), so a write cut short still leaves a list to read.
+                if let old = try? Data(contentsOf: file), conformance(calendar: old).isEmpty, old != data {
+                    try old.write(to: lastGood(file))
+                }
                 try data.write(to: file)
             }
         }
         guard let result else { throw KitError.timedOut(folder.path) }
         try result.get()
     }
+    /// C5: the copy kept beside a list before it is written over.
+    internal static func lastGood(_ file: URL) -> URL { file.deletingLastPathComponent().appendingPathComponent(file.lastPathComponent + ".last-good") }
 }
 
 /// F15 (SDK 1.7): whether a new feed replaces the last good one, or is held. Used by the task manager when it reads feeds.
