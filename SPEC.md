@@ -23,6 +23,8 @@ Versions: a format name never changes meaning. A new required field or a changed
 * **G5. Write whole files in place**, one writer per file, in order. No temporary file and rename in a cloud drive or iCloud (that makes conflict copies). Don't create a missing folder by default: a wrong folder name must not start a new folder.
 * **G6. Private data.** Never put passwords, passcodes or anything the user marked private in any file. Titles travel only in the feed; the done file carries ids only.
 * **G7. Stuck reads are capped.** A drive that stops answering leaves each timed-out read running. At most 32 may run at once; past that a read answers "not readable" at once, never one more thread.
+* **G8. Conflicted copies (SDK 1.12).** A cloud drive's conflicted copy of a shared file ("Done for X (Mac2's conflicted copy …).json") is never read as the list. `conflictedCopies(of:macs:)` finds them and Doctor reports each one, so what it holds is merged by hand rather than lost.
+* **G9. A clock that is wrong (SDK 1.12).** When files from several devices are compared, one stamped more than an hour ahead of the reader's clock loses to any file with a believable time (`newer`), so one fast clock can't win for a day. It is still read when it is the only one.
 
 ## 1. Feed: `<App> priorities.json` (`priority-feed-v1`)
 

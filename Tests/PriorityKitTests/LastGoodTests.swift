@@ -28,6 +28,20 @@ import Testing
 /// C6: each list is numbered and counted,
 /// and says which events were taken back on purpose, so the task manager tells a cancel from a list that lost its events.
 @Suite struct CalendarSealTests {
+    /// C6: the last seq is read inside the file's queue and time limit, so writers
+    /// at the same moment each take the next number and none is lost.
+    @Test func C6_writersAtOnceNeverShareASeq() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("calseq-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let t = Date(timeIntervalSince1970: 1_800_000_000)
+        let a = PriorityKit.CalendarRequest(id: "a", title: "Made-up A", start: t, end: t.addingTimeInterval(3600))
+        DispatchQueue.concurrentPerform(iterations: 40) { _ in try? PriorityKit.writeCalendarRequests(app: "S", items: [a], removed: [], to: folder) }
+        let top = try JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent("calendar-requests.json"))) as? [String: Any]
+        #expect(top?["seq"] as? Int == 40, "40 writers, 40 numbers")
+        // A folder that is not there still fails before anything is written.
+        #expect(throws: (any Error).self) { try PriorityKit.writeCalendarRequests(app: "S", items: [a], removed: [], to: folder.appendingPathComponent("nope")) }
+    }
     @Test func C6_listsAreNumberedCountedAndSayWhatWasTakenBack() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("calseal-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

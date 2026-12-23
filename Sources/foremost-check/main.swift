@@ -11,7 +11,8 @@ if files.isEmpty { print("usage: foremost-check FILE..."); exit(2) }
 var bad = false
 for f in files {
     guard let data = FileManager.default.contents(atPath: f) else { print("\(f): cannot be read"); bad = true; continue }
-    let p = PriorityKit.conformance(file: data), late = PriorityKit.behind(feed: data, at: URL(fileURLWithPath: f))
+    let p = PriorityKit.conformance(file: data)
+    let late = PriorityKit.behind(feed: data, at: URL(fileURLWithPath: f)) ?? (strict ? PriorityKit.unstamped(feed: data) : nil)
     if let late { print("\(f): \(strict ? "" : "update available (still works): ")\(late)") }
     if p.isEmpty { print("\(f): follows the task manager API v1 (SDK \(PriorityKit.version))") } else { p.forEach { print("\(f): \($0)") } }
     if !p.isEmpty || (strict && late != nil) { bad = true }

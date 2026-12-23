@@ -15,7 +15,7 @@ public extension PriorityKit {
             let dir = macs.appendingPathComponent(mac)
             for sub in [dir] + [deviceSubfolder].compactMap({ $0 }).map({ dir.appendingPathComponent($0) }) {
                 for name in ((try? fm.contentsOfDirectory(atPath: sub.path)) ?? []).sorted()
-                where name.hasSuffix(" priorities.json") || (name.hasPrefix("Done for ") && name.hasSuffix(".json")) {
+                where name.hasSuffix(" priorities.json") || (name.hasPrefix("Done for ") && name.hasSuffix(".json")) || isConflictedCopy(name) {
                     out.append(sub.appendingPathComponent(name))
                 }
                 for app in ((try? fm.contentsOfDirectory(atPath: sub.path)) ?? []).sorted() {
@@ -26,9 +26,15 @@ public extension PriorityKit {
         }
         return out
     }
-    /// doctor: every shared file and what's wrong with it (empty problems: it follows the spec).
+    /// A cloud drive's conflicted copy of a shared file ("….json"); SDK 1.12, gap 5.
+    static func isConflictedCopy(_ name: String) -> Bool { name.hasSuffix(").json") && name.lowercased().contains("conflict") }
+    /// doctor: every shared file and what's wrong with it (empty problems: it follows the spec). A conflicted copy is always a
+    /// problem: no reader opens it, so whatever it holds is lost until someone merges it by hand.
     static func doctor(macs: URL) -> [FileReport] {
         sharedFiles(macs: macs).map { u in
+            if isConflictedCopy(u.lastPathComponent) {
+                return FileReport(path: u.path, problems: ["G8: a cloud conflicted copy; no reader opens it, so merge what it holds into the real file, then remove it"])
+            }
             guard let d = try? Data(contentsOf: u) else { return FileReport(path: u.path, problems: ["cannot be read"]) }
             return FileReport(path: u.path, problems: conformance(file: d))
         }

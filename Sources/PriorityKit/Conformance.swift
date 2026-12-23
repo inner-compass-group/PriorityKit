@@ -5,7 +5,7 @@ import Foundation
 /// rule number. Empty means the file follows the spec.
 public extension PriorityKit {
     /// The SDK's own version. Raise the middle number for a new call, the last for a fix; the first only with a -v2 format.
-    static let version = "1.11.0"
+    static let version = "1.12.1"
 
     /// A feed ("<App> priorities.json"). Rules F1 to F7, F11, F12 and G2.
     static func conformance(feed data: Data) -> [String] {
@@ -253,11 +253,14 @@ public extension PriorityKit {
     internal static func writeCalendarRequests(app: String, items: [CalendarRequest], stamped removed: [String]?, to folder: URL, seconds: Double) throws {
         try safeName(app)
         let file = folder.appendingPathComponent("calendar-requests.json")
-        let data = try removed.map { try calendarRequests(app: app, items: items, removed: $0, seq: lastSeq(file) + 1) } ?? calendarRequests(app: app, items: items)
+        // Checked here, before touching the drive; the numbered list itself is made inside the time limit and the file's own queue, so a
+        // hung drive times out and two writers never take the same seq.
+        _ = try removed.map { try calendarRequests(app: app, items: items, removed: $0, seq: 1) } ?? calendarRequests(app: app, items: items)
         let result: Result<Void, Error>? = limited(seconds, on: queue(for: file)) {
             Result {
                 var isDir: ObjCBool = false
                 guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDir), isDir.boolValue else { throw KitError.noFolder(folder.path) }
+                let data = try removed.map { try calendarRequests(app: app, items: items, removed: $0, seq: lastSeq(file) + 1) } ?? calendarRequests(app: app, items: items)
                 // C5 (SDK 1.10.2): the file it replaces, when whole, is kept first as "calendar-requests.json.last-good", also in place
                 // (never a temp file renamed in: G5), so a write cut short still leaves a list to read.
                 if let old = try? Data(contentsOf: file), conformance(calendar: old).isEmpty, old != data {
@@ -312,5 +315,11 @@ public extension PriorityKit {
            let done = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
            let v = (done["latestSdk"] as? [String: Any])?["version"] as? String, older(newest, than: v) { newest = v }
         return older(have, than: newest) ? "SDK behind: \(have), newest \(newest)" : nil
+    }
+    /// --strict only: a feed with no
+    /// sdk stamp can't say how old it is, so the user's own apps fail on it. Without --strict it still passes (G3, oldest feeds read).
+    static func unstamped(feed data: Data) -> String? {
+        guard let top = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], top["format"] as? String == feedFormat else { return nil }
+        return (top["sdk"] as? [String: Any])?["version"] is String ? nil : "SDK unknown: no sdk field with a version (feed() adds it)"
     }
 }

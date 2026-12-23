@@ -130,7 +130,8 @@ public extension PriorityKit {
                     waiting = max(waiting ?? .distantPast, (try? f.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantFuture)
                 }
             }
-            guard let pick = read.max(by: { ($0.0.written, $0.1.path) < ($1.0.written, $1.1.path) }) else { return nil }
+            let now = Date()
+            guard let pick = read.max(by: { PriorityKit.newer(($1.0.written, $1.1), than: ($0.0.written, $0.1), now: now) }) else { return nil }
             if let w = waiting, w > pick.0.written { return nil }
             return ChangeList(written: pick.0.written, seq: pick.0.seq, changes: pick.0.changes, file: pick.1)
         }.flatMap { $0 }

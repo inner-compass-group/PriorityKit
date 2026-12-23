@@ -367,7 +367,7 @@ public enum PriorityKit {
         limited(seconds) { scanDone(app: app, macs: macs, isLocal: isLocal) }.flatMap { $0 }
     }
     typealias Found = DoneList
-    static func scanDone(app: String, macs: URL, isLocal: (URL) -> Bool) -> Found? {
+    static func scanDone(app: String, macs: URL, isLocal: (URL) -> Bool, now: Date = .now) -> Found? {
         let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601
         let fm = FileManager.default
         let files = (((try? fm.contentsOfDirectory(atPath: macs.path)) ?? []).compactMap { (device: String) -> URL? in
@@ -385,12 +385,35 @@ public enum PriorityKit {
             }
         }
         guard let pick = read.filter({ $0.file.format == doneFormat && $0.file.app == app })
-            .max(by: { ($0.file.written, $0.url.path) < ($1.file.written, $1.url.path) }) else { return nil }
+            .max(by: { newer(($1.file.written, $1.url), than: ($0.file.written, $0.url), now: now) }) else { return nil }
         let newest = pick.file
         if let w = waiting, w > newest.written { return nil }
         notePing(newest.ping, app: app); noteLatest(newest.latestSdk)
         return DoneList(written: newest.written, items: newest.items, feedWritten: newest.feedWritten, feedCount: newest.feedCount, count: newest.count,
                         ping: newest.ping, latestSdk: newest.latestSdk, file: pick.url)
+    }
+    /// Cloud conflicted copies of one shared file, such as "Done for X.json", in any device's
+    /// folder or straight in `macs`. The readers never open them (exact names only); this says they are there, so an answer inside
+    /// one is shown, not silently lost. `name` is the file's own name, e.g.
+    /// "Done for X.json".
+    public static func conflictedCopies(of name: String, macs: URL) -> [URL] {
+        let fm = FileManager.default, stem = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension
+        let dirs = ((try? fm.contentsOfDirectory(atPath: macs.path)) ?? []).map { macs.appendingPathComponent($0).appendingPathComponent("Task Manager") } + [macs]
+        return dirs.flatMap { dir in
+            ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).filter {
+                $0.hasPrefix(stem + " (") && $0.hasSuffix(")." + ext) && $0.lowercased().contains("conflict")
+            }.sorted().map { dir.appendingPathComponent($0) }
+        }
+    }
+    /// How far ahead of this Mac's clock a file's `written` may be before it is taken as a wrong clock (SDK 1.12, gap 9).
+    public static let clockSlack: TimeInterval = 3600
+    /// Which of two files from different Macs to trust as newer. A file stamped more than `clockSlack` ahead of this Mac's clock
+    /// came from a Mac whose clock is wrong: any file with a believable time beats it, so one fast clock can't win for a day
+    ///. Among believable files, or among wrong ones, the later time wins; same time, later path.
+    public static func newer(_ a: (Date, URL), than b: (Date, URL), now: Date = .now) -> Bool {
+        let fa = a.0 > now.addingTimeInterval(clockSlack), fb = b.0 > now.addingTimeInterval(clockSlack)
+        if fa != fb { return !fa }
+        return (a.0, a.1.path) > (b.0, b.1.path)
     }
     /// What to do with the done list: ids to finish now and ids to reopen. `alreadyHandled` holds "id|at" keys the app already
     /// acted on, so each check-off is acted on once.
