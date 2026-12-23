@@ -5,7 +5,7 @@ import Foundation
 /// rule number. Empty means the file follows the spec.
 public extension PriorityKit {
     /// The SDK's own version. Raise the middle number for a new call, the last for a fix; the first only with a -v2 format.
-    static let version = "1.12.1"
+    static let version = "1.12.2"
 
     /// A feed ("<App> priorities.json"). Rules F1 to F7, F11, F12 and G2.
     static func conformance(feed data: Data) -> [String] {

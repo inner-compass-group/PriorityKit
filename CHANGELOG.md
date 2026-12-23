@@ -2,6 +2,9 @@
 
 Versions follow semantic versioning: the middle number for new calls or optional fields, the last for fixes. Format names (`priority-feed-v1` and the others) never change meaning; a breaking change gets a `-v2` format.
 
+## 1.12.2
+- Apps that copy the SDK without its Tests folder load again: the test target is declared only where Tests/PriorityKitTests exists (found by Each One). The Python helper in the tag now says the tag's version (found by SP Resize).
+
 ## 1.12.1
 - 1.12.1: calendar requests read the last seq inside the file queue and time limit, so a hung drive times out and two writers never share a seq. 1.12.0: failure safety: a durable applied log so a change is never applied twice after a crash (AppliedLog), one handler for done files and actions (Mutator), read states that tell missing, downloading, invalid and timed out apart (doneState), conflicted copies reported (G8), and a wrong clock never winning (G9).
 

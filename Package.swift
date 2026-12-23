@@ -3,6 +3,11 @@
 // keep building). How any app hands its to-dos to the task manager and hears back what was done there.
 // No dependencies, so any app can add it by path or git.
 import PackageDescription
+import Foundation
+
+// Apps that copy Package.swift and Sources without Tests: the test target is declared only where its folder is (1.12.2).
+let hasTests = FileManager.default.fileExists(atPath: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    .appendingPathComponent("Tests/PriorityKitTests").path)
 
 let package = Package(
     name: "PriorityKit",
@@ -23,6 +28,5 @@ let package = Package(
         .executableTarget(name: "priorityctl", dependencies: ["PriorityKit", "ForemostTwoWay"]),
         .executableTarget(name: "sample-source", dependencies: ["ForemostSDK"]),
         .executableTarget(name: "sample-reader", dependencies: ["PriorityKit"]),
-        .testTarget(name: "PriorityKitTests", dependencies: ["PriorityKit", "ForemostLinks", "ForemostTwoWay"]),
-    ]
+    ] + (hasTests ? [.testTarget(name: "PriorityKitTests", dependencies: ["PriorityKit", "ForemostLinks", "ForemostTwoWay"])] : [])
 )
