@@ -71,4 +71,18 @@ import Testing
         #expect(throws: PriorityKit.KitError.self) { _ = try PriorityKit.rankedFile(app: "S", items: [.init(id: "a", rank: 1, inTodayTop: true), .init(id: "a", rank: 2, inTodayTop: false)]) }
         #expect(!PriorityKit.conformance(ranked: Data(#"{"format": "foremost-ranked-v1", "app": "S", "written": "2026-12-21T12:00:00Z", "items": [{"id": "a", "inTodayTop": 1}]}"#.utf8)).isEmpty)
     }
+
+    /// Master Coordinator, Dec 23 2026, 9:53 PM: writeTaken always wrote done false, so a Swift app could never say it finished a
+    /// hand-off. The default output stays byte for byte what 1.12.2 wrote.
+    @Test func takenCanSayDoneAndDefaultsToBefore() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let at = Date(timeIntervalSince1970: 1_766_500_000)
+        try PriorityKit.writeTaken(app: "S", taken: [.init(id: "a", at: at), .init(id: "b", at: at, done: true)], sentCount: 2, to: dir)
+        let o = try JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("omnifocus-taken.json"))) as? [String: Any]
+        let rows = (o?["taken"] as? [[String: Any]]) ?? []
+        #expect(rows.map { $0["id"] as? String } == ["a", "b"])
+        #expect(rows.map { $0["done"] as? Bool } == [false, true])
+    }
 }

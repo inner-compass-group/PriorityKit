@@ -31,7 +31,10 @@ public extension PriorityKit {
     }
     struct Taken: Equatable, Sendable {
         public var id: String, at: Date
-        public init(id: String, at: Date) { self.id = id; self.at = at }
+        /// SDK 1.13.0: true once your app has finished the task, so the task manager can show it done (HandOff status). Defaults to false,
+        /// the only value 1.12.2 and earlier could write.
+        public var done: Bool
+        public init(id: String, at: Date, done: Bool = false) { self.id = id; self.at = at; self.done = done }
     }
     struct GivenBack: Equatable, Sendable {
         public var id: String, at: Date, why: String
@@ -78,7 +81,7 @@ public extension PriorityKit {
         if let n = sentCount, n < 0 { bad.append("H3: sentCount must not be below 0") }
         guard bad.isEmpty else { throw KitError.invalid(bad) }
         let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; e.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try e.encode(File(format: takenFormat, app: app, taken: taken.map { Entry(id: $0.id, at: $0.at, done: false) }, sentCount: sentCount,
+        let data = try e.encode(File(format: takenFormat, app: app, taken: taken.map { Entry(id: $0.id, at: $0.at, done: $0.done) }, sentCount: sentCount,
                                      sentBack: givenBack.map { Back(id: $0.id, at: $0.at, why: $0.why) }, refused: refused.map { Back(id: $0.id, at: $0.at, why: $0.why) }))
         let file = folder.appendingPathComponent("omnifocus-taken.json")
         let result: Result<Void, Error>? = limited(seconds, on: queue(for: file)) {

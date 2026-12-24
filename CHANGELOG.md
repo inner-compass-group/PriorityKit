@@ -2,6 +2,9 @@
 
 Versions follow semantic versioning: the middle number for new calls or optional fields, the last for fixes. Format names (`priority-feed-v1` and the others) never change meaning; a breaking change gets a `-v2` format.
 
+## 1.13.0
+- Swift apps can tell ICG Foremost they finished a task they took: Taken(id:at:done:), done defaults to false, so existing calls write the same file as 1.12.2 (found by the Master Coordinator; the Python helper already wrote it).
+
 ## 1.12.2
 - Apps that copy the SDK without its Tests folder load again: the test target is declared only where Tests/PriorityKitTests exists (found by Each One). The Python helper in the tag now says the tag's version (found by SP Resize).
 
