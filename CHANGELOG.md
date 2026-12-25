@@ -2,6 +2,9 @@
 
 Versions follow semantic versioning: the middle number for new calls or optional fields, the last for fixes. Format names (`priority-feed-v1` and the others) never change meaning; a breaking change gets a `-v2` format.
 
+## 1.14.1
+- A fix. Feeds no longer stop when the last file holds a damaged number, when a device clock ran ahead, or when an extra value is not a number; a group set after an item is made is written in its full form; priorityctl takes the folder to look in. Wording in the docs is cleaned up. Backward compatible with 1.13 and 1.14.0.
+
 ## 1.14.0
 - Apps can put each to-do in one of three groups as A, B, C or 1, 2, 3 (written AA, BB, CC as before); hand-off items carry their due date, start date and estimate (H7); feeds never restart their numbering after a lost file (F15); receipts are refused outside the app's own folder (H6). All optional: apps on 1.13.0 keep working and take 1.14 with their next normal release.
 

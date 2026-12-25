@@ -7,11 +7,10 @@ import PriorityKit
 //   priorityctl doctor [MACS]         check every shared file under the shared folder; exit 1 if any breaks a rule
 //   priorityctl versions [MACS]       each feed's SDK, route, protocol and seq, and which are behind this SDK
 //   priorityctl ping APP              ask APP to read what the task manager wrote for it now (Darwin notification, no data)
-// MACS defaults to PRIORITYKIT_FOLDER, else the current folder. Prints ids and rule numbers, never a title.
-let args = Array(CommandLine.arguments.dropFirst())
-// The shared folder: the argument, else PRIORITYKIT_FOLDER, else the current folder.
-let macs = args.count > 1 ? URL(fileURLWithPath: args[1])
-    : URL(fileURLWithPath: ProcessInfo.processInfo.environment["PRIORITYKIT_FOLDER"] ?? FileManager.default.currentDirectoryPath)
+// MACS is the shared folder that holds one folder for each device. Without it: PRIORITYKIT_FOLDER, then FOREMOST_MACS, then the current
+// folder. Prints ids and rule numbers, never a title.
+let args = Array(CommandLine.arguments.dropFirst()), env = ProcessInfo.processInfo.environment
+let macs = URL(fileURLWithPath: args.count > 1 ? args[1] : env["PRIORITYKIT_FOLDER"] ?? env["FOREMOST_MACS"] ?? FileManager.default.currentDirectoryPath)
 func usage() -> Never { print("usage: priorityctl validate [--strict] FILE... | doctor [MACS] | versions [MACS] | ping APP   (SDK \(PriorityKit.version))"); exit(2) }
 guard let cmd = args.first else { usage() }
 switch cmd {

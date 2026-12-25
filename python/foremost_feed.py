@@ -15,7 +15,7 @@ is never dressed up as a good one). Standard library only, Python 3.8 or newer.
 """
 import hashlib, json, os, sys, time
 
-SDK_VERSION = "1.14.0"  # this kit's own version, the same as its tag sdk/PriorityKit/v1.14.0 (Tools/tag-python-check.sh); checked by Tools/python-helper-test.sh
+SDK_VERSION = "1.14.1"  # this kit's own version, the same as its tag sdk/PriorityKit/v1.14.1 (Tools/tag-python-check.sh); checked by Tools/python-helper-test.sh
 FORMAT = "priority-feed-v1"
 
 

@@ -31,7 +31,7 @@ Versions: a format name never changes meaning. A new required field or a changed
 
 ## 0. General rules
 
-* **G1. Where files live.** In one folder both apps can reach: a folder the user picks once (for example in iCloud Drive), or a shared App Group container for apps from one company. The SDK's calls take the folder as an argument.
+* **G1. Where files live.** In one folder both apps can reach, which the user picks once: a folder in iCloud Drive or another cloud drive, with `<Mac>/<App>/` inside it for apps on several devices, or a shared App Group container for apps from one company. The SDK's calls take the folder as an argument.
 * **G2. Dates** are ISO 8601 with a time zone: `2026-12-21T19:51:00-07:00` or `...Z`.
 * **G3. Unknown fields are ignored**, never an error.
 * **G4. Never hang.** Every read and write of a shared file has a time limit (the SDK: 10 seconds) and runs off the main thread. A file that is only online is never opened (that blocks while it downloads): ask the system to download it and read it next time.
@@ -81,7 +81,7 @@ Versions: a format name never changes meaning. A new required field or a changed
 * **F19.** `acceptsActions` (optional, SDK 1.9): the kinds of request your app applies, from `complete`, `reopen`, `snooze`, `plan`, `estimate`, each once. When it lists any, `capabilities` includes `"actions"`.
 * **F20.** `acks` (optional, SDK 1.9): your answers, `[{"op": "op-...", "result": "applied", "at": "...", "reason": "...", "rev": "..."}]`, one per op still in "Actions for <App>.json", `result` one of `applied`, `rejected`, `conflict`.
 * **F21.** `start` and `planned` (optional, SDK 1.9.1): when your app will start the item (a snooze it applied, or its own start date) and the day it is planned for (a plan it applied), ISO 8601. the task manager shows them, so a request's result is seen on the item itself.
-* **F22.** the task manager ignores `when`. Items from apps never go in Bed Prep & Anne Time.
+* **F22.** the task manager ignores `when`. Items from apps never go in the evening wind-down block.
 * Extra top-level fields of your own are allowed (G3); the names above are reserved.
 
 ## 2. Done file: `Done for <App>.json` (`priority-done-v1`)

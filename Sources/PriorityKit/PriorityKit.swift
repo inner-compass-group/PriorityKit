@@ -90,7 +90,7 @@ public enum PriorityKit {
         let openIDs = Set(open.map(\.id))
         var first: [String: Date] = [:]
         for f in finished where !f.id.trimmingCharacters(in: .whitespaces).isEmpty && !openIDs.contains(f.id) && now.timeIntervalSince(f.at) < finishedKeep {
-            first[f.id] = min(first[f.id] ?? f.at, f.at)
+            first[f.id] = min(first[f.id] ?? now, f.at, now)  // a clock that ran ahead never stops the feed (1.14.1)
         }
         return first.map { Finished(id: $0.key, at: $0.value) }.sorted { ($0.at, $0.id) < ($1.at, $1.id) }
     }
@@ -135,7 +135,9 @@ public enum PriorityKit {
     /// The seq in a feed file already there, or 0.
     static func lastSeq(_ file: URL) -> Int {
         guard let d = try? Data(contentsOf: file), let top = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return 0 }
-        return (top["seq"] as? NSNumber)?.intValue ?? 0
+        // A number no write could have reached is a damaged file, not a count: one past it would overflow (SDK 1.14.1).
+        guard let n = top["seq"] as? NSNumber, n.doubleValue >= 0, n.doubleValue < 9_007_199_254_740_992 else { return 0 }
+        return n.intValue
     }
     /// F15: the next number is one past the file's, but never below the clock in whole
     /// seconds since 1970, so a feed whose file went missing (moved, deleted, a new Mac) still numbers past what the task manager last
@@ -159,7 +161,7 @@ public enum PriorityKit {
     /// What this copy of the SDK is, as the task manager writes it into done files.
     public static var thisSDK: LatestSDK { LatestSDK(version: version, tag: "sdk/PriorityKit/v" + version, notes: releaseNotes) }
     /// One line on what the newest version brings.
-    public static let releaseNotes = "1.8: done files say when a newer SDK exists (sdkUpdate); 1.7: nothing silently lost (seq, count, checksum, removed, protocol and capabilities)."
+    public static let releaseNotes = "1.14.1: a damaged number, a clock that ran ahead or a value that is not a number no longer stops an app's feed; 1.14: groups may be A, B, C, 1, 2, 3 or AA, BB, CC."
     nonisolated(unsafe) static var latestSeen: LatestSDK?
     static func noteLatest(_ l: LatestSDK?) { guard let l else { return }; pingsLock.lock(); latestSeen = l; pingsLock.unlock() }
     /// True when `a` is an older version than `b` ("1.6.0" < "1.10.0").
@@ -191,7 +193,7 @@ public enum PriorityKit {
         let p = problems(items)
         guard p.isEmpty else { throw KitError.invalid(p) }
         let rows = items.map { FeedItem(id: $0.id, title: $0.title, priority: $0.priority, due: $0.deadline, flagged: $0.goal != nil,
-                                        flagDate: $0.goal, minutes: $0.minutes, note: words($0), link: $0.link?.absoluteString, group: $0.group,
+                                        flagDate: $0.goal, minutes: $0.minutes, note: words($0), link: $0.link?.absoluteString, group: $0.group.map { group($0) ?? $0 },
                                         rank: $0.rank, restricted: $0.restricted, rev: $0.rev, start: $0.start, planned: $0.planned) }
         let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; e.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try e.encode(FeedFile(format: feedFormat, app: app, written: now, readDoneAt: readDoneAt, doneSeen: doneSeen, open: open ?? rows.count, items: rows,
@@ -208,7 +210,7 @@ public enum PriorityKit {
         let reserved: Set<String> = ["format", "app", "written", "readDoneAt", "doneSeen", "open", "items", "finishedHere", "sdk", "pingEcho", "seq", "count", "checksum",
                                      "protocolVersion", "capabilities", "removed", "acceptsActions", "acks"]
         for (k, v) in extras where top[k] == nil && !reserved.contains(k) {
-            switch v { case .text(let x): top[k] = x; case .number(let x): top[k] = x; case .decimal(let x): top[k] = x
+            switch v { case .text(let x): top[k] = x; case .number(let x): top[k] = x; case .decimal(let x): if x.isFinite { top[k] = x }  // JSON has no NaN or infinity (1.14.1)
                        case .flag(let x): top[k] = x; case .date(let x): top[k] = iso.string(from: x) }
         }
         return try checked(JSONSerialization.data(withJSONObject: top, options: [.prettyPrinted, .sortedKeys]))
@@ -218,6 +220,7 @@ public enum PriorityKit {
         let openIDs = Set(open.map(\.id))
         var last: [String: Removed] = [:]
         for r in removed where !r.id.isEmpty && !openIDs.contains(r.id) && now.timeIntervalSince(r.at) < finishedKeep {
+            var r = r; r.at = min(r.at, now)
             if let o = last[r.id], o.at >= r.at { continue }
             last[r.id] = r
         }

@@ -5,6 +5,12 @@ One SDK release a week, on Monday, holds everything below. A fix for something b
 ## Next
 - (none yet)
 
+## 1.14.1
+- A family name is out of SPEC, the owner's folder path is out of priorityctl and SPEC G1, and his name is out of a test's name. Tools/public_names_check.py now stops any public push that holds one.
+- Feeds no longer stop: a damaged `seq` (overflow), `Extra.decimal` with NaN or infinity, and a finished or removed item stamped in the future. Test FixTests1141.
+- `group` set after the item is made is written AA, BB or CC too.
+- priorityctl doctor and versions take the folder, or FOREMOST_MACS; there is no built-in path.
+
 ## 1.14.0
 - F5 groups: group takes A, B, C or 1, 2, 3 too, written AA, BB, CC. F22 `when` withdrawn before it shipped. A field for the kind of thing (family activity, practice, chore) waits for the user's list of ideas.
 - H7: hand-off items carry due, start and minutes.

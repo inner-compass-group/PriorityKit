@@ -43,7 +43,7 @@ import Testing
     }
     /// F5, the user's words: "Can they all put them in s Group 1: Awareness & Action, Group 2: Bonds & Bliss, Group 3:
     /// Currency & Cognition". A, B, C and 1, 2, 3 are taken and written as AA, BB, CC; no time tag is sent (F22 was dropped).
-    @Test func F5_appsPutItemsInAdamsThreeGroups() throws {
+    @Test func F5_appsPutItemsInTheThreeGroups() throws {
         let data = try PriorityKit.feed(app: "Made Up", items: [.init(id: "a", title: "A movie", priority: 3, group: "B"), .init(id: "b", title: "B", priority: 3, group: "1")])
         let items = try #require((try JSONSerialization.jsonObject(with: data) as? [String: Any])?["items"] as? [[String: Any]])
         #expect(items.map { $0["group"] as? String } == ["BB", "AA"] && items.allSatisfy { $0["when"] == nil })

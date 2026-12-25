@@ -180,8 +180,15 @@ import Testing
     // 7. Two Macs, same seq: neither copy is held as older, a lower seq is, and the next write numbers past both.
     @Test func S7_twoMacsWithTheSameSeqAreBothTaken() throws {
         let room = try Room(), fm = MockForemost(room: room, app: "Mock"), app = MockApp(room: room, name: "Mock", ids: ["a", "b"])
-        try app.write(now: Self.t0, mac: "Mac1"); try app.write(now: Self.t0, mac: "Mac2")
-        let s1 = (try fm.feed(mac: "Mac1")["seq"] as? NSNumber)?.intValue, s2 = (try fm.feed(mac: "Mac2")["seq"] as? NSNumber)?.intValue
+        var s1: Int?, s2: Int?
+        // A seq is the real clock's second (F15), so both are written again when the second changed between them (Dec 25 2026: it failed
+        // on a busy Mac).
+        for _ in 0..<20 {
+            try app.write(now: Self.t0, mac: "Mac1"); try app.write(now: Self.t0, mac: "Mac2")
+            s1 = (try fm.feed(mac: "Mac1")["seq"] as? NSNumber)?.intValue; s2 = (try fm.feed(mac: "Mac2")["seq"] as? NSNumber)?.intValue
+            if s1 == s2 { break }
+            Thread.sleep(forTimeInterval: 1.05)
+        }
         #expect(s1 != nil && s1 == s2)
         let a = PriorityKit.Seal(seq: s1, ids: ["a", "b"]), b = PriorityKit.Seal(seq: s2, ids: ["a", "b"])
         #expect(PriorityKit.hold(new: b, lastGood: a) == nil)
