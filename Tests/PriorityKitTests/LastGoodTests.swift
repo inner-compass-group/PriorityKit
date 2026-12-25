@@ -36,9 +36,10 @@ import Testing
         defer { try? FileManager.default.removeItem(at: folder) }
         let t = Date(timeIntervalSince1970: 1_800_000_000)
         let a = PriorityKit.CalendarRequest(id: "a", title: "Made-up A", start: t, end: t.addingTimeInterval(3600))
+        let start = Int(Date().timeIntervalSince1970)
         DispatchQueue.concurrentPerform(iterations: 40) { _ in try? PriorityKit.writeCalendarRequests(app: "S", items: [a], removed: [], to: folder) }
         let top = try JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent("calendar-requests.json"))) as? [String: Any]
-        #expect(top?["seq"] as? Int == 40, "40 writers, 40 numbers")
+        #expect((top?["seq"] as? Int ?? 0) >= start + 39, "40 writers, 40 numbers (from SDK 1.13.1 counted up from the clock)")
         // A folder that is not there still fails before anything is written.
         #expect(throws: (any Error).self) { try PriorityKit.writeCalendarRequests(app: "S", items: [a], removed: [], to: folder.appendingPathComponent("nope")) }
     }
@@ -51,9 +52,10 @@ import Testing
         let b = PriorityKit.CalendarRequest(id: "b", title: "Made-up B", start: t, end: t.addingTimeInterval(1800))
         func top() throws -> [String: Any] { (try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any]) ?? [:] }
         try PriorityKit.writeCalendarRequests(app: "S", items: [a, b], removed: [], to: folder)
-        #expect(try top()["seq"] as? Int == 1 && top()["count"] as? Int == 2 && top()["removed"] == nil)
+        let s1 = try top()["seq"] as? Int ?? 0
+        #expect(try s1 >= 1 && top()["count"] as? Int == 2 && top()["removed"] == nil)
         try PriorityKit.writeCalendarRequests(app: "S", items: [a], removed: ["b", "b", "a"], to: folder)
-        #expect(try top()["seq"] as? Int == 2 && top()["count"] as? Int == 1 && top()["removed"] as? [String] == ["b"])
+        #expect(try (top()["seq"] as? Int ?? 0) > s1 && top()["count"] as? Int == 1 && top()["removed"] as? [String] == ["b"])
         #expect(PriorityKit.conformance(calendar: try Data(contentsOf: file)).isEmpty)
         // The old call still writes the plain list (no seq), as before.
         try PriorityKit.writeCalendarRequests(app: "S", items: [a], to: folder)

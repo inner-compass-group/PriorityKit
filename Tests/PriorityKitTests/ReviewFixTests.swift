@@ -42,8 +42,8 @@ import Testing
         let d = try PriorityKit.feed(app: "A", items: [], extras: ["doneSeen": .text("bad"), "sentCount": .number(2)])
         let top = try #require(try JSONSerialization.jsonObject(with: d) as? [String: Any])
         #expect(top["doneSeen"] == nil && top["sentCount"] as? Int == 2)
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true); defer { try? FileManager.default.removeItem(at: dir) }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("A")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true); defer { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent()) }
         #expect(throws: PriorityKit.KitError.self) { try PriorityKit.writeTaken(app: "A", taken: [], refused: [.init(id: "x", at: .now, why: " ")], sentCount: 1, to: dir) }
         #expect(throws: PriorityKit.KitError.self) { try PriorityKit.writeTaken(app: "A", taken: [], sentCount: -1, to: dir) }
     }

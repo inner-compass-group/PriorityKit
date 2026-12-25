@@ -21,6 +21,6 @@ import Testing
     #expect(r.filter { !$0.problems.isEmpty }.map { URL(fileURLWithPath: $0.path).lastPathComponent } == ["B priorities.json"])
     let v = PriorityKit.versions(macs: root)
     #expect(v.map(\.app) == ["A", "B"])
-    #expect(v.first { $0.app == "A" }?.behind == false && v.first { $0.app == "A" }?.seq == 1 && v.first { $0.app == "A" }?.protocolVersion == 1)
+    #expect(v.first { $0.app == "A" }?.behind == false && (v.first { $0.app == "A" }?.seq ?? 0) >= 1 && v.first { $0.app == "A" }?.protocolVersion == 1)
     #expect(v.first { $0.app == "B" }?.behind == true)
 }

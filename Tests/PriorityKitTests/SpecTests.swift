@@ -35,7 +35,7 @@ import Testing
     /// F5 F6: group, minutes, rank and link.
     @Test func F5_F6_groupMinutesRankAndLinkAreChecked() {
         let p = PriorityKit.conformance(feed: feed(#"{"id": "a", "title": "A", "priority": 1, "flagged": false, "group": "DD", "minutes": 0, "rank": -1, "link": "no link"}"#))
-        #expect(p.contains("F5: a group must be AA, BB or CC") && p.contains("F5: a minutes must be a positive whole number")
+        #expect(p.contains("F5: a group must be A, B or C (AA, BB, CC or 1, 2, 3 also)") && p.contains("F5: a minutes must be a positive whole number")
                 && p.contains("F5: a rank must be 1 or more") && p.contains("F6: a link is not a link"))
     }
 

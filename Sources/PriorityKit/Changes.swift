@@ -99,7 +99,7 @@ public extension PriorityKit {
             Result {
                 var isDir: ObjCBool = false
                 guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDir), isDir.boolValue else { throw KitError.noFolder(folder.path) }
-                try changesFile(app: app, changes: changes, accepts: accepts, seq: lastSeq(file) + 1, now: now).write(to: file)
+                try changesFile(app: app, changes: changes, accepts: accepts, seq: nextSeq(file, now: now), now: now).write(to: file)
             }
         }
         guard let result else { throw KitError.timedOut(folder.path) }

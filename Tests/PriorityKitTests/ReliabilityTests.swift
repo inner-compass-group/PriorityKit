@@ -10,10 +10,11 @@ private let items: [PriorityKit.Item] = ["a", "b", "c"].map { .init(id: $0, titl
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("f15-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true); defer { try? FileManager.default.removeItem(at: root) }
     try PriorityKit.writeFeed(app: "S", items: items, to: root)
+    let first = top(try Data(contentsOf: root.appendingPathComponent("S priorities.json")))["seq"] as? Int ?? 0
     try PriorityKit.writeFeed(app: "S", items: items, to: root)
     let data = try Data(contentsOf: root.appendingPathComponent("S priorities.json"))
     let t = top(data)
-    #expect((t["seq"] as? Int) == 2)
+    #expect((t["seq"] as? Int) == first + 1 || (t["seq"] as? Int ?? 0) > first)
     #expect((t["count"] as? Int) == 3)
     #expect((t["checksum"] as? String) == PriorityKit.checksum(ids: ["a", "b", "c"]))
     // Python's hashlib gives the same: sha256(b"a\nb\nc").
@@ -55,4 +56,19 @@ private let items: [PriorityKit.Item] = ["a", "b", "c"].map { .init(id: $0, titl
     #expect(PriorityKit.conformance(feed: data).isEmpty)
     let bad = #"{"format":"priority-feed-v1","app":"S","written":"2026-12-22T09:00:00Z","items":[{"id":"a","title":"A","priority":2}],"removed":[{"id":"a","at":"2026-12-22T09:00:00Z","why":"lost"}]}"#
     #expect(PriorityKit.conformance(feed: Data(bad.utf8)).filter { $0.hasPrefix("F17") }.count == 2)
+}
+
+/// F15: the Master moved a feed away at 11:33, the next write restarted at seq 2, and ICG
+/// Foremost held it as older than the 1798137420 it had seen. A missing file never numbers below the clock.
+@Test func F15_aFeedWhoseFileWentMissingStillNumbersPastTheLastOne() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("f15gone-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true); defer { try? FileManager.default.removeItem(at: root) }
+    let file = root.appendingPathComponent("S priorities.json")
+    try PriorityKit.writeFeed(app: "S", items: items, to: root)
+    let before = top(try Data(contentsOf: file))["seq"] as? Int ?? 0
+    try FileManager.default.removeItem(at: file)
+    try PriorityKit.writeFeed(app: "S", items: items, to: root)
+    let after = top(try Data(contentsOf: file))["seq"] as? Int ?? 0
+    #expect(after >= before && after >= Int(Date().timeIntervalSince1970) - 60)
+    #expect(PriorityKit.hold(new: .init(seq: after, ids: items.map(\.id)), lastGood: .init(seq: before, ids: items.map(\.id))) == nil)
 }

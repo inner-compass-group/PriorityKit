@@ -12,8 +12,16 @@ public extension PriorityKit {
     /// A task the task manager hands to your app to keep (SPEC H1): you take it, or give it back with a reason.
     struct HandOffItem: Codable, Equatable, Sendable {
         public var id: String, name: String, project: String, folders: [String], tags: [String], why: String, tagged: Bool
+        /// H7 (SDK 1.14): the task's due date, estimate in minutes and start date, when OmniFocus has them. Use them instead of guessing.
+        public var due: Date?, minutes: Int?, start: Date?
         public init(id: String, name: String, project: String = "", folders: [String] = [], tags: [String] = [], why: String = "", tagged: Bool = false) {
             self.id = id; self.name = name; self.project = project; self.folders = folders; self.tags = tags; self.why = why; self.tagged = tagged
+        }
+        /// H7: with the task's due date, minutes and start (each nil when OmniFocus has none).
+        public init(id: String, name: String, project: String = "", folders: [String] = [], tags: [String] = [], why: String = "", tagged: Bool = false,
+                    due: Date?, minutes: Int?, start: Date?) {
+            self.init(id: id, name: name, project: project, folders: folders, tags: tags, why: why, tagged: tagged)
+            self.due = due; self.minutes = minutes; self.start = start
         }
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -21,6 +29,11 @@ public extension PriorityKit {
             project = (try? c.decodeIfPresent(String.self, forKey: .project)) ?? ""; folders = (try? c.decodeIfPresent([String].self, forKey: .folders)) ?? []
             tags = (try? c.decodeIfPresent([String].self, forKey: .tags)) ?? []; why = (try? c.decodeIfPresent(String.self, forKey: .why)) ?? ""
             tagged = (try? c.decodeIfPresent(Bool.self, forKey: .tagged)) ?? false
+            // Planted fault for H7_aHandOffCarriesItsDatesAndLength: a reader that drops them.
+            if ProcessInfo.processInfo.environment["OFP_PLANT_NOHANDOFFDATES"] == nil {
+                due = try? c.decodeIfPresent(Date.self, forKey: .due); minutes = try? c.decodeIfPresent(Int.self, forKey: .minutes)
+                start = try? c.decodeIfPresent(Date.self, forKey: .start)
+            }
         }
     }
     struct HandOffList: Equatable, Sendable {
@@ -74,6 +87,11 @@ public extension PriorityKit {
         struct Back: Encodable { var id: String; var at: Date; var why: String }
         struct File: Encodable { var format: String; var app: String; var taken: [Entry]; var sentCount: Int?; var sentBack: [Back]; var refused: [Back] }
         try safeName(app)
+        // H6: ten apps wrote this beside their feed, in <shared folder>/, where the task manager never reads it and
+        // every app's receipt overwrote the others'. the task manager reads it only in <shared folder>/<App>/, so any other folder is refused.
+        if folder.standardizedFileURL.lastPathComponent != app, ProcessInfo.processInfo.environment["OFP_PLANT_ANYFOLDER"] == nil {
+            throw KitError.invalid(["H6: write the receipt in your app's own folder, <shared folder>/\(app)/, not \(folder.path); nothing reads it there"])
+        }
         var ids = Set<String>(), bad: [String] = []
         for t in taken where !ids.insert(t.id).inserted { bad.append("H2: \(t.id) taken twice") }
         if (taken.map(\.id) + givenBack.map(\.id) + refused.map(\.id)).contains(where: { $0.trimmingCharacters(in: .whitespaces).isEmpty }) { bad.append("H2: an entry has no id") }

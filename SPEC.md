@@ -14,6 +14,21 @@ Rules are numbered (F1, D1, ...) and every rule has a test in `Tests/PriorityKit
 
 Versions: a format name never changes meaning. A new required field or a changed meaning gets a new name (`-v2`), and the task manager reads both for at least 6 months. New optional fields may be added to v1 at any time; readers ignore fields they don't know (G3). The SDK's own version is `Foremost.version`.
 
+## Backward compatibility
+
+- **An app on any older 1.x SDK keeps working.** the task manager reads every feed a 1.x SDK has written, oldest supported: 1.5.0.
+- **Nothing is removed and nothing changes meaning** within a format name (`priority-feed-v1`, `priority-done-v1` and the rest).
+- **New things are optional and off by default.** An app that never sets a new field behaves exactly as before.
+- **A breaking change needs a new format name** (`-v2`), and the task manager keeps reading the old name for at least 6 months.
+- **Apps never have to update.** `sdk-update --check` says "update available" and passes; only `--strict` fails.
+- Proved by a test: a feed written by SDK 1.5.0 itself (`Tests/ExportsTests/Fixtures/feed-sdk-1.5.0.json`) must still read in the task manager (`OldSDKFeedTests`), with a planted fault.
+
+## Release rhythm
+
+- Changes collect in **NEXT.md**. One SDK release a week, on Monday, holds them all.
+- The only exception: a fix for something broken ships when it is ready, and only to the app that needs it sooner.
+- Apps take the new SDK with that week's normal release. No app ever ships a release just for the SDK.
+
 ## 0. General rules
 
 * **G1. Where files live.** In one folder both apps can reach: a folder the user picks once (for example in iCloud Drive), or a shared App Group container for apps from one company. The SDK's calls take the folder as an argument.
@@ -49,7 +64,7 @@ Versions: a format name never changes meaning. A new required field or a changed
 * **F2.** Every item has a non-empty `id`, unique in the file and stable for the life of the to-do, and a non-empty `title`.
 * **F3.** Every item has `priority` 1 (most important) to 5 (least). Always set.
 * **F4.** `due` only for a real deadline with consequences if missed. A day it would be good to do it by is `flagged: true` with `flagDate`. `flagged` is `true` or `false` (missing means `false`; the SDK always writes it); `flagDate` only with `flagged: true`; a `flagDate` after `due` is an error.
-* **F5.** `group`, when present, is `AA`, `BB` or `CC`. `minutes` is a positive whole number. `rank` is your app's own order, 1 first. `restricted: true` marks school work, which the task manager never sends to any AI.
+* **F5.** `group`, when present, is one of the user's three groups: A Awareness & Action, B Bonds & Bliss, C Currency & Cognition, written `A`, `B`, `C`, `1`, `2`, `3` or `AA`, `BB`, `CC` (SDK 1.14 writes `AA`, `BB` or `CC`). the task manager places the item in that group's own time blocks and picks the block inside the group itself; an app never names a time or a block. Say what the item is in its title ("Watch Paddington 2 with the kids"). `minutes` is a positive whole number. `rank` is your app's own order, 1 first. `restricted: true` marks school work, which the task manager never sends to any AI.
 * **F6.** `link` opens the item in your app (your URL scheme, `https`, or a file URL).
 * **F7.** `open` is how many open to-dos your app holds in all, never fewer than the items listed.
 * **F8.** A list that breaks F2 to F7 is never written: a bad list must never replace a good one.
@@ -66,6 +81,7 @@ Versions: a format name never changes meaning. A new required field or a changed
 * **F19.** `acceptsActions` (optional, SDK 1.9): the kinds of request your app applies, from `complete`, `reopen`, `snooze`, `plan`, `estimate`, each once. When it lists any, `capabilities` includes `"actions"`.
 * **F20.** `acks` (optional, SDK 1.9): your answers, `[{"op": "op-...", "result": "applied", "at": "...", "reason": "...", "rev": "..."}]`, one per op still in "Actions for <App>.json", `result` one of `applied`, `rejected`, `conflict`.
 * **F21.** `start` and `planned` (optional, SDK 1.9.1): when your app will start the item (a snooze it applied, or its own start date) and the day it is planned for (a plan it applied), ISO 8601. the task manager shows them, so a request's result is seen on the item itself.
+* **F22.** the task manager ignores `when`. Items from apps never go in Bed Prep & Anne Time.
 * Extra top-level fields of your own are allowed (G3); the names above are reserved.
 
 ## 2. Done file: `Done for <App>.json` (`priority-done-v1`)
@@ -149,10 +165,11 @@ Each side tells the other the moment something changes; the task manager never h
 the task manager writes `<shared folder>/the task manager/For <App>.json`:
 ```json
 {"format": "omnifocus-handoff-v1", "app": "Sample App", "written": "2026-12-21T20:10:00-07:00", "count": 1,
- "items": [{"id": "omnifocus-id-1", "name": "Finish the bridge of Sample Song", "project": "Songs", "folders": [], "tags": [], "why": "a song to finish", "tagged": false}],
+ "items": [{"id": "omnifocus-id-1", "name": "Finish the bridge of Sample Song", "project": "Songs", "folders": [], "tags": [], "why": "a song to finish", "tagged": false,
+            "due": "2026-12-23T17:00:00-07:00", "start": "2026-12-22T08:00:00-07:00", "minutes": 45}],
  "removed": [{"id": "omnifocus-id-9", "at": "2026-12-21T19:00:00-07:00", "why": "wrong app"}]}
 ```
-Your app writes `omnifocus-taken.json` in its own folder:
+Your app writes `<shared folder>/<App>/omnifocus-taken.json`:
 ```json
 {"format": "omnifocus-taken-v2", "app": "Sample App", "sentCount": 1,
  "taken": [{"id": "omnifocus-id-1", "at": "2026-12-21T20:11:00-07:00", "done": false}],
@@ -164,6 +181,8 @@ Your app writes `omnifocus-taken.json` in its own folder:
 * **H3.** `sentCount` echoes the hand-off list's `count`, so the task manager can show a red notice when counts differ. A task leaves the task manager's store only after your receipt names it.
 * **H4.** An id in `removed` (the user said "wrong app"): drop your copy and keep it out of `taken`.
 * **H5.** (Your app's duty, tested in your app.) "Send Back to the task manager" in your app puts the id in `sentBack` with a reason; it reappears in the task manager.
+* **H6.** The receipt goes only in your app's own folder, `<shared folder>/<App>/omnifocus-taken.json`, never beside your feed in `<shared folder>/`: the task manager never reads it there, and every app's receipt would overwrite the others'. `writeTaken` refuses any folder whose last part is not your app's name and writes nothing (from 1.13.1). Script apps check the same.
+* **H7.** (SDK 1.14) Each hand-off item may carry `due` and `start` (ISO 8601) and `minutes`, the task's own due date, start date and estimate from OmniFocus. Use them instead of a guess; each is left out when OmniFocus has none, so treat a missing one as unknown.
 * **P1.** After writing any file in this spec, post the ping `com.icgforemost.app-changed.<App>`. `<App>` is the app name with letters and digits only. The SDK: `Foremost.ping(.appChanged("Sample App"))`.
 * **P2.** On hearing the ping, read the file at once (`Foremost.listen(.foremostChanged("Sample App")) { ... }`). Pings carry no data and need no permission (Darwin notifications on macOS and iOS).
 * **P3.** (Your app's duty, tested in your app.) Still read on launch and at least every 20 minutes: a ping is lost while an app is closed. Files stay the truth.

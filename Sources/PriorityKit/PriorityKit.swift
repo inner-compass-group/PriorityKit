@@ -35,8 +35,19 @@ public enum PriorityKit {
                     nextStep: String? = nil, note: String? = nil, link: URL? = nil, group: String? = nil, rank: Int? = nil, restricted: Bool? = nil, rev: String? = nil,
                     start: Date? = nil, planned: Date? = nil) {
             self.id = id; self.title = title; self.priority = priority; self.deadline = deadline; self.goal = goal
-            self.minutes = minutes; self.nextStep = nextStep; self.note = note; self.link = link; self.group = group
+            self.minutes = minutes; self.nextStep = nextStep; self.note = note; self.link = link; self.group = group.map { PriorityKit.group($0) ?? $0 }
             self.rank = rank; self.restricted = restricted; self.rev = rev; self.start = start; self.planned = planned
+        }
+    }
+
+    /// F5 (SDK 1.14): the three groups, as A, B, C, 1, 2, 3 or AA, BB, CC, written as AA, BB or CC; nil for anything else.
+    /// The task manager places the item in that group's own time blocks; an app never names a time or a block.
+    public static func group(_ raw: String) -> String? {
+        switch raw.trimmingCharacters(in: .whitespaces).uppercased() {
+        case "A", "AA", "1": "AA"
+        case "B", "BB", "2": "BB"
+        case "C", "CC", "3": "CC"
+        default: nil
         }
     }
 
@@ -49,7 +60,7 @@ public enum PriorityKit {
             if !seen.insert(i.id).inserted { out.append("\(name): the same id twice") }
             if i.title.trimmingCharacters(in: .whitespaces).isEmpty { out.append("\(name): no title") }
             if !(1...5).contains(i.priority) { out.append("\(name): priority must be 1 to 5") }
-            if let g = i.group, !["AA", "BB", "CC"].contains(g) { out.append("\(name): group must be AA, BB or CC") }
+            if let g = i.group, PriorityKit.group(g) == nil { out.append("\(name): group must be A, B or C (Group 1, 2 or 3)") }
             if let d = i.deadline, let g = i.goal, g > d { out.append("\(name): its goal is after its deadline") }
         }
         return out
@@ -125,6 +136,12 @@ public enum PriorityKit {
     static func lastSeq(_ file: URL) -> Int {
         guard let d = try? Data(contentsOf: file), let top = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return 0 }
         return (top["seq"] as? NSNumber)?.intValue ?? 0
+    }
+    /// F15: the next number is one past the file's, but never below the clock in whole
+    /// seconds since 1970, so a feed whose file went missing (moved, deleted, a new Mac) still numbers past what the task manager last
+    /// saw, rather than restarting at 1 and being held as older. Seconds since 1970, the same as the coordinator's priority-feed.py.
+    static func nextSeq(_ file: URL, now: Date = .now) -> Int {
+        max(lastSeq(file) + 1, Int(now.timeIntervalSince1970))
     }
     /// F13: the SDK's own name and version in every feed.
     struct Mark: Codable { var name = "PriorityKit", version = PriorityKit.version }
@@ -252,7 +269,7 @@ public enum PriorityKit {
                 }
                 try before?(file)
                 // F15: one more than the file already there, worked out on the file's own queue so two writes never share a number.
-                let data = try build(lastSeq(file) + 1)
+                let data = try build(nextSeq(file))
                 try data.write(to: file, options: inPlace ? [] : .atomic)
                 // Read back: a write the disk cut short is written once more (F15; the reader also checks count and checksum).
                 if (try? Data(contentsOf: file)) != data { try data.write(to: file, options: inPlace ? [] : .atomic) }

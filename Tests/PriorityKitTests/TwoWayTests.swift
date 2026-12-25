@@ -28,15 +28,29 @@ import Testing
         #expect(list.items.map(\.id) == ["a", "b"] && list.count == 2 && list.removed == ["x"] && list.items[0].why == "song")
     }
 
+    /// H7: a hand-off
+    /// carries the task's due date, minutes and start date when OmniFocus has them; a list without them still reads.
+    @Test func H7_aHandOffCarriesItsDatesAndLength() throws {
+        let root = try folder(); defer { try? FileManager.default.removeItem(at: root) }
+        try put(#"{"format": "omnifocus-handoff-v1", "app": "S", "written": "2026-12-24T16:00:00Z", "count": 2, "items": [{"id": "a", "name": "A", "due": "2026-12-28T17:00:00Z", "minutes": 45, "start": "2026-12-26T08:00:00Z"}, {"id": "b", "name": "B"}]}"#,
+                root.appendingPathComponent("Device1/Task Manager/For S.json"))
+        let read = PriorityKit.readHandOff(app: "S", macs: root, isLocal: { _ in true }); let list = try #require(read)
+        let byID = Dictionary(uniqueKeysWithValues: list.items.map { ($0.id, $0) })
+        let a = try #require(byID["a"]), b = try #require(byID["b"])
+        #expect(a.minutes == 45 && a.due == ISO8601DateFormatter().date(from: "2026-12-28T17:00:00Z") && a.start != nil)
+        #expect(b.due == nil && b.minutes == nil && b.start == nil)
+    }
+
     /// H2 H3: the receipt lists each taken id once with the count read, and refuses to list one twice.
     @Test func H2_H3_theReceiptEchoesTheCountAndNeverListsAnIdTwice() throws {
         let dir = try folder(); defer { try? FileManager.default.removeItem(at: dir) }
-        try PriorityKit.writeTaken(app: "S", taken: [.init(id: "a", at: now)], refused: [.init(id: "b", at: now, why: "not a song")], sentCount: 2, to: dir)
-        let j = try JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("omnifocus-taken.json"))) as! [String: Any]
+        let app = dir.appendingPathComponent("S"); try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        try PriorityKit.writeTaken(app: "S", taken: [.init(id: "a", at: now)], refused: [.init(id: "b", at: now, why: "not a song")], sentCount: 2, to: app)
+        let j = try JSONSerialization.jsonObject(with: Data(contentsOf: app.appendingPathComponent("omnifocus-taken.json"))) as! [String: Any]
         #expect(j["format"] as? String == "omnifocus-taken-v2" && j["sentCount"] as? Int == 2)
         #expect((j["taken"] as? [[String: Any]])?.map { $0["id"] as? String } == ["a"] && (j["refused"] as? [[String: Any]])?.first?["why"] as? String == "not a song")
-        #expect(throws: PriorityKit.KitError.self) { try PriorityKit.writeTaken(app: "S", taken: [.init(id: "a", at: now), .init(id: "a", at: now)], sentCount: 2, to: dir) }
-        #expect(throws: PriorityKit.KitError.self) { try PriorityKit.writeTaken(app: "S", taken: [], sentCount: 0, to: dir.appendingPathComponent("missing")) }
+        #expect(throws: PriorityKit.KitError.self) { try PriorityKit.writeTaken(app: "S", taken: [.init(id: "a", at: now), .init(id: "a", at: now)], sentCount: 2, to: app) }
+        #expect(throws: PriorityKit.KitError.self) { try PriorityKit.writeTaken(app: "S", taken: [], sentCount: 0, to: dir.appendingPathComponent("missing").appendingPathComponent("S")) }
     }
 
     /// P1 P2: a ping from one side reaches a listener on the other, by a name every app spells the same way.
@@ -78,11 +92,25 @@ import Testing
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let at = Date(timeIntervalSince1970: 1_766_500_000)
-        try PriorityKit.writeTaken(app: "S", taken: [.init(id: "a", at: at), .init(id: "b", at: at, done: true)], sentCount: 2, to: dir)
-        let o = try JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("omnifocus-taken.json"))) as? [String: Any]
+        let at = Date(timeIntervalSince1970: 1_766_500_000), app = dir.appendingPathComponent("S")
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        try PriorityKit.writeTaken(app: "S", taken: [.init(id: "a", at: at), .init(id: "b", at: at, done: true)], sentCount: 2, to: app)
+        let o = try JSONSerialization.jsonObject(with: Data(contentsOf: app.appendingPathComponent("omnifocus-taken.json"))) as? [String: Any]
         let rows = (o?["taken"] as? [[String: Any]]) ?? []
         #expect(rows.map { $0["id"] as? String } == ["a", "b"])
         #expect(rows.map { $0["done"] as? Bool } == [false, true])
+    }
+
+    /// H6: a receipt beside the feed, in <shared folder>/, is
+    /// never read by the task manager and is overwritten by every other app's. The SDK refuses it and writes nothing.
+    @Test func H6_aReceiptBesideTheFeedIsRefused() throws {
+        let now = Date(timeIntervalSince1970: 1_797_900_000), macs = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: macs) }
+        let mac = macs.appendingPathComponent("Device1"), own = mac.appendingPathComponent("Pace Rings")
+        try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
+        #expect(throws: PriorityKit.KitError.self) { try PriorityKit.writeTaken(app: "Pace Rings", taken: [.init(id: "a", at: now)], sentCount: 1, to: mac) }
+        #expect(!FileManager.default.fileExists(atPath: mac.appendingPathComponent("omnifocus-taken.json").path))
+        try PriorityKit.writeTaken(app: "Pace Rings", taken: [.init(id: "a", at: now)], sentCount: 1, to: own)
+        #expect(FileManager.default.fileExists(atPath: own.appendingPathComponent("omnifocus-taken.json").path))
     }
 }

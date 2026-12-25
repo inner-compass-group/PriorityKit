@@ -107,7 +107,7 @@ private func edit(_ d: Data, _ f: (inout [String: Any]) -> Void) -> Data {
     try PriorityKit.writeChanges(app: "S", changes: [ask], accepts: [.snooze], to: device, now: t0.addingTimeInterval(1))
     let read = PriorityKit.readChanges(app: "S", macs: root, isLocal: { _ in true })
     let list = try #require(read)
-    #expect(list.changes == [ask] && list.seq == 2)
+    #expect(list.changes == [ask] && list.seq == Int(t0.timeIntervalSince1970) + 1)
     var snoozed: [String: Date] = [:]
     let acks = PriorityKit.answer(list.changes, answered: [], current: { $0 == "a" ? .init(rev: "1") : nil },
                                   apply: { snoozed[$0.id] = $0.date; return nil })

@@ -5,7 +5,7 @@ import Foundation
 /// rule number. Empty means the file follows the spec.
 public extension PriorityKit {
     /// The SDK's own version. Raise the middle number for a new call, the last for a fix; the first only with a -v2 format.
-    static let version = "1.13.0"
+    static let version = "1.14.0"
 
     /// A feed ("<App> priorities.json"). Rules F1 to F7, F11, F12 and G2.
     static func conformance(feed data: Data) -> [String] {
@@ -43,7 +43,7 @@ public extension PriorityKit {
                 if (flagged as? Bool) != true { out.append("F4: \(name) has a flagDate but is not flagged") }
             }
             if let d = date(i["due"]), let f = date(i["flagDate"]), f > d { out.append("F4: \(name) flagDate is after its due date") }
-            if let g = i["group"], !["AA", "BB", "CC"].contains(g as? String ?? "") { out.append("F5: \(name) group must be AA, BB or CC") }
+            if let g = i["group"], PriorityKit.group(g as? String ?? "") == nil { out.append("F5: \(name) group must be A, B or C (AA, BB, CC or 1, 2, 3 also)") }
             if i["minutes"] != nil, (whole(i["minutes"]) ?? 0) <= 0 { out.append("F5: \(name) minutes must be a positive whole number") }
             if i["rank"] != nil, (whole(i["rank"]) ?? 0) <= 0 { out.append("F5: \(name) rank must be 1 or more") }
             if let l = i["link"] { if let s = l as? String, URL(string: s)?.scheme != nil {} else { out.append("F6: \(name) link is not a link") } }
@@ -260,7 +260,7 @@ public extension PriorityKit {
             Result {
                 var isDir: ObjCBool = false
                 guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDir), isDir.boolValue else { throw KitError.noFolder(folder.path) }
-                let data = try removed.map { try calendarRequests(app: app, items: items, removed: $0, seq: lastSeq(file) + 1) } ?? calendarRequests(app: app, items: items)
+                let data = try removed.map { try calendarRequests(app: app, items: items, removed: $0, seq: nextSeq(file)) } ?? calendarRequests(app: app, items: items)
                 // C5 (SDK 1.10.2): the file it replaces, when whole, is kept first as "calendar-requests.json.last-good", also in place
                 // (never a temp file renamed in: G5), so a write cut short still leaves a list to read.
                 if let old = try? Data(contentsOf: file), conformance(calendar: old).isEmpty, old != data {
