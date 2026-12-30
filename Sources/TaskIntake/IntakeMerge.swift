@@ -8,7 +8,8 @@ import PriorityKit
 public enum IntakeNews: Equatable, Sendable {
     /// Taken now: make your own item, then call `book.made(...)`.
     case new(IntakeRecord)
-    /// Parts were added or replaced: bring your own item up to date.
+    /// Parts were added or replaced: bring your own item up to date. With `nextTurn` in `changed` a repeating task has come round again (SDK 1.18): its
+    /// dates are the next turn's, and it is open (`finishedAt` is nil), so open your own item too.
     case newerParts(IntakeRecord, changed: Set<String>)
     /// This app has the only copy now.
     case onlyCopy(IntakeRecord)
@@ -17,6 +18,8 @@ public enum IntakeNews: Equatable, Sendable {
     /// It left the list without being moved: finished or withdrawn there. It is still in the book, until you call `book.remove`. Look at
     /// `item.movedAt` and `onlyCopy` first: with either, the user once moved it here, so ask before you take it away.
     case left(IntakeRecord)
+    /// The word in `changed` for a repeating task that has come round again.
+    public static let nextTurn = "turn"
 }
 
 /// What was seen about a list besides its tasks. Empty when `IntakeReading` read it; for an app or a test with its own way to read.
@@ -51,12 +54,19 @@ public struct IntakeMerge: Equatable, Sendable {
         out.book.letGo.removeAll { now.timeIntervalSince($0.at) > 90 * 86_400 }
         var at = Dictionary(out.book.records.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
         var changed: [String: Set<String>] = [:], new = Set<String>()
+        let movedNow = Set(list.moved.map(\.id))
 
         for item in list.items where !blank(item.id) {
             let id = item.id, bad = notes.unreadable[id] ?? []
+            // A task sent whole is read from the list of the device where Move was pressed, which can be older than the newest list.
+            let written = item.movedAt == nil ? list.written : min(list.pressedOn[id].flatMap { list.listWritten[$0] } ?? list.written, list.written)
             if notes.twoTasks.contains(id) { out.leftAlone += 1; continue }
             if let i = at[id] {
-                let before = out.book.records[i].item.movedAt, parts = out.book.records[i].take(item, unreadable: bad, isOld: isOld, now: now)
+                let before = out.book.records[i].item.movedAt, isNewer = out.book.records[i].isNewer(item, now: now)
+                let comesRound = out.book.records[i].hear(item, unreadable: bad, written: written, isNewer: isNewer, isMoved: movedNow.contains(id), now: now)
+                var parts = out.book.records[i].take(item, unreadable: bad, isOld: isOld, nextTurn: comesRound, now: now)
+                out.book.records[i].settle()
+                if comesRound { parts.insert(IntakeNews.nextTurn) }
                 // Which device pressed goes with the press held (H15). Learned later for the same press, it is filled in, never changed.
                 if let held = out.book.records[i].item.movedAt, held == item.movedAt, before != held || out.book.records[i].pressedOn == nil { out.book.records[i].pressedOn = list.pressedOn[id] }
                 if !parts.isEmpty { changed[id, default: []].formUnion(parts) }
@@ -74,6 +84,7 @@ public struct IntakeMerge: Equatable, Sendable {
             }
             var record = IntakeRecord(item: item, takenAt: now, unreadable: bad)
             record.undecided = asksFirst || Plant.asksAlways.isOn; record.pressedOn = item.movedAt == nil ? nil : list.pressedOn[id]
+            _ = record.hear(item, unreadable: bad, written: written, isNewer: false, isMoved: movedNow.contains(id), now: now)
             // Taken before, given back, and moved here since: the app's own id and extras are still its own.
             if let was = answer?.record { record.ownID = was.ownID; record.ownLink = was.ownLink; record.extras = was.extras; record.later = was.later }
             out.book.givenBack.removeAll { $0.id == id }; out.book.refused.removeAll { $0.id == id }; out.book.letGo.removeAll { $0.id == id }
@@ -106,13 +117,14 @@ public struct IntakeMerge: Equatable, Sendable {
         }
         // Left the list. Kept in the book and told to the app, never taken away here. A list that covers only a part says nothing about the rest (H25).
         let whole = notes.addsUp && (!list.partial || Plant.partialLeaves.isOn)
-        let offered = Set(list.items.map(\.id)), moved = Set(list.moved.map(\.id))
+        let offered = Set(list.items.map(\.id)), moved = movedNow
         var left = Set<String>()
         if !isOld {
             for i in out.book.records.indices {
                 let id = out.book.records[i].id
                 if offered.contains(id) { out.book.records[i].leftListAt = nil }
-                else if whole, out.book.records[i].leftListAt == nil { out.book.records[i].leftListAt = now; if !moved.contains(id) { left.insert(id) } }
+                else if whole { out.book.records[i].turns.stays = nil }
+                if !offered.contains(id), whole, out.book.records[i].leftListAt == nil { out.book.records[i].leftListAt = now; if !moved.contains(id) { left.insert(id) } }
             }
         }
         if Plant.extrasLost.isOn { for i in out.book.records.indices { out.book.records[i].extras = [:] } }
@@ -133,24 +145,21 @@ extension IntakeRecord {
     ///   what is set on the task itself (`own`, SDK 1.16), and goes here too; an older sender may not know the part, so then it stays as it was.
     ///   The same press, or neither moved: only parts this copy lacks or could not read before.
     ///   An older press, or a list with only the title: nothing.
-    mutating func take(_ new: PriorityKit.HandOffItem, unreadable bad: Set<String>, isOld: Bool, now: Date) -> Set<String> {
+    ///   The next turn of a repeating task (`hear`, SDK 1.18): as a newer press, and the press held stays.
+    mutating func take(_ new: PriorityKit.HandOffItem, unreadable bad: Set<String>, isOld: Bool, nextTurn: Bool = false, now: Date) -> Set<String> {
         if Plant.titleWipes.isOn, new.movedAt == nil { let was = item; item = new; item.movedAt = was.movedAt; return exactly(was.parts.sorted(), item.parts.sorted()) ? [] : was.parts }
-        let isNewer: Bool = switch (new.movedAt, item.movedAt) {
-        case (nil, _): false
-        case (_?, nil): true
-        case (let a?, let b?): Plant.oldPress.isOn ? a != b : Self.press(a, beats: b, now: now)
-        }
+        let isNewer = isNewer(new, now: now), brings = isNewer || nextTurn
         let isSame = new.movedAt == item.movedAt && !isOld
-        guard isNewer || isSame else { return [] }
+        guard brings || isSame else { return [] }
         // The very same task again, as in nearly every round.
-        if isSame, unreadable == bad.union(new.unread), item == new { return [] }
+        if isSame, !nextTurn, unreadable == bad.union(new.unread), item == new { return [] }
         guard let mine = try? IntakeParts.flat(item), let theirs = try? IntakeParts.flat(new) else { return [] }
         let part = IntakeParts.part, badWords = bad.union(new.unread), badParts = Set(badWords.map(part)), edited = Set(editedHere.map(part)), before = unreadable, notRead = Set(unreadable.map(part))
-        let have = IntakeParts.held(mine, unread: item.unread), comes = IntakeParts.held(theirs, unread: badWords), saysAll = isNewer && new.own != nil && !Plant.staleParts.isOn
+        let have = IntakeParts.held(mine, unread: item.unread), comes = IntakeParts.held(theirs, unread: badWords), saysAll = brings && new.own != nil && !Plant.staleParts.isOn
         let mineBy = IntakeParts.groups(mine), theirsBy = IntakeParts.groups(theirs)
         var next = mineBy, changed = Set<String>(), gone = Set<String>()
         for p in IntakeParts.names(mine).union(IntakeParts.names(theirs)) where !edited.contains(p) {
-            if comes.contains(p) { guard isNewer || !have.contains(p) || notRead.contains(p) else { continue } }
+            if comes.contains(p) { guard brings || !have.contains(p) || notRead.contains(p) else { continue } }
             else if badParts.contains(p) { guard !have.contains(p) else { continue } }  // its raw value is kept only where nothing better is held
             else if have.contains(p) || notRead.contains(p) {
                 // A word only a later version knows is never taken away. Nor is the title.
@@ -160,7 +169,7 @@ extension IntakeRecord {
             let g = theirsBy[p] ?? [:]
             if !exactly(g, mineBy[p] ?? [:]) { next[p] = g; if comes.contains(p) || gone.contains(p) { changed.insert(p) } }
         }
-        if isNewer, new.own == nil { next[IntakeParts.own] = nil }
+        if brings, new.own == nil { next[IntakeParts.own] = nil }
         let all = next.values.reduce(into: IntakeParts.Words()) { $0.merge($1) { _, new in new } }
         guard var made = try? IntakeParts.item(IntakeParts.nested(all)) else { return [] }
         made.movedAt = isNewer ? new.movedAt : item.movedAt
@@ -169,15 +178,20 @@ extension IntakeRecord {
         came.subtract(gone); came.formUnion(new.parts); came.formUnion(badParts)
         let holds = IntakeParts.held(all, unread: made.unread)
         // The same press whose part was read well before stays read.
-        unreadable = unreadable.filter { !comes.contains(part($0)) && !gone.contains(part($0)) }.union(badWords.filter { !edited.contains(part($0)) && (isNewer || !holds.contains(part($0))) })
+        unreadable = unreadable.filter { !comes.contains(part($0)) && !gone.contains(part($0)) }.union(badWords.filter { !edited.contains(part($0)) && (brings || !holds.contains(part($0))) })
         item = made
-        if isNewer {
-            changed.insert(IntakeParts.press)
-            // The user moved an open task here after it was finished here: it is open again.
-            if let done = finishedAt, let press = new.movedAt, press > done { finishedAt = nil }
-        }
+        // The user moved an open task here after it was finished here: it is open again (`settle`).
+        if isNewer { changed.insert(IntakeParts.press) }
         if !changed.isEmpty || before != unreadable { savedAt = max(savedAt, now) }
         return changed
+    }
+    /// The list brings a newer press of Move than the one held.
+    func isNewer(_ new: PriorityKit.HandOffItem, now: Date) -> Bool {
+        switch (new.movedAt, item.movedAt) {
+        case (nil, _): false
+        case (_?, nil): true
+        case (let a?, let b?): Plant.oldPress.isOn ? a != b : Self.press(a, beats: b, now: now)
+        }
     }
     /// The later press wins, but one from a clock more than an hour ahead loses to any that can be believed (G9).
     static func press(_ a: Date, beats b: Date, now: Date) -> Bool {

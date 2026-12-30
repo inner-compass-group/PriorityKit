@@ -64,8 +64,10 @@ public struct IntakeBook: Codable, Equatable, Sendable {
     public var undecided: [IntakeRecord] { records.filter(\.undecided) }
     /// Sets your app's own extra field, or takes it away with nil.
     @discardableResult public mutating func setExtra(_ name: String, _ value: String?, for id: String) -> Bool { change(id) { $0.extras[name] = value } }
-    @discardableResult public mutating func finish(_ id: String, at: Date) -> Bool { change(id) { $0.finishedAt = $0.finishedAt ?? at } }
-    @discardableResult public mutating func reopen(_ id: String) -> Bool { change(id) { $0.finishedAt = nil } }
+    /// Finished here: this turn of it (SDK 1.18). A time from before the turn that is listed now means the turn before it, so telling the book of an old
+    /// finish again changes nothing.
+    @discardableResult public mutating func finish(_ id: String, at: Date) -> Bool { change(id) { $0.close(.done, at: at, turn: nil) } }
+    @discardableResult public mutating func reopen(_ id: String) -> Bool { change(id) { $0.open(at: nil) } }
     /// The user changed parts of the task in your app. Those parts are theirs from now on: no later press writes over them (H8).
     @discardableResult public mutating func edit(_ id: String, _ body: (inout PriorityKit.HandOffItem) -> Void) -> Bool {
         change(id) { r in

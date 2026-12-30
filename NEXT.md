@@ -2,6 +2,15 @@
 
 One SDK release a week, on Monday, holds everything below. A fix for something broken ships at once. Apps take it with their next normal release, never a release just for the SDK. Every change here must keep the Backward compatibility rules in README.md.
 
+## 1.18.0
+
+A fix in `TaskIntake`. The hand-off list and the receipt are the same as before, and no public name was removed or changed.
+- Fixed: a repeating task finished in an app was answered as finished for good. Its next turn, with the same id and later dates, is now open and answered `"done": false`. A list written before the finish never opens it.
+- New: `IntakeTurn`, `IntakeStays` (why a task stayed as it was), `record.turn`, `finishedTurn`, `droppedHere` and `stays`; `book.finish(_:at:turn:)`, `drop(_:at:turn:)`, `reopen(_:at:)` and `agree(with:)`; `IntakeNews.nextTurn`.
+- An open repeating task takes the dates of a later turn with no new press of Move. A date the user set stays.
+- The saved record has one new word, `turns`. 1.17 keeps it as it came, but still has the fault.
+- `TaskIntakeChecks` tests all of this on the app's own store. An app that copies the source files needs the new `IntakeTurn.swift`.
+
 ## 1.17.0
 
 Two new products, `TaskIntake` and `TaskIntakeChecks`, and INTAKE.md. One new rule (H33): a receipt may say how many tasks it leaves out, `undecided` and `notHeld`. Both are optional, and older readers pass over them. Nothing apps use already changes.

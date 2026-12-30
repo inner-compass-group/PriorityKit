@@ -7,7 +7,7 @@ import PriorityKit
 /// Every part of a saved task as plain rows, for any screen to draw.
 public struct IntakeDetails: Equatable, Sendable {
     public struct Row: Equatable, Sendable, Identifiable {
-        /// The part's word in the list ("due"; or "takenAt", "finishedAt", "ownID", "ownLink", "onlyCopy", "leftListAt", "extras.<name>", "later.<name>"), so an app can
+        /// The part's word in the list ("due"; or "takenAt", "finishedAt", "ownID", "ownLink", "onlyCopy", "leftListAt", "stays", "extras.<name>", "later.<name>"), so an app can
         /// put its own word in place of `label`.
         public var field: String, label: String, text: String
         /// The part came with the task and could not be read; `text` says so.
@@ -45,7 +45,8 @@ public struct IntakeDetails: Equatable, Sendable {
         add(more: "priority", "Priority", i.priority.map { "\($0) of 5" }); add(more: "priorityFrom", "Priority comes from", i.priorityFrom)
         add(more: "why", "Why it came here", i.why); add(more: "tagged", "Tagged for this app", i.tagged ? "Yes" : nil)
         add(more: "omnifocus", "Link in OmniFocus", i.omnifocus); add(more: "movedAt", "Moved here", day(i.movedAt))
-        add("takenAt", "Taken", day(r.takenAt)); add("savedAt", "Last saved", r.savedAt == r.takenAt ? nil : day(r.savedAt)); add("finishedAt", "Finished", day(r.finishedAt))
+        add("takenAt", "Taken", day(r.takenAt)); add("savedAt", "Last saved", r.savedAt == r.takenAt ? nil : day(r.savedAt)); add("finishedAt", r.droppedHere ? "Dropped" : "Finished", day(r.finishedAt))
+        add(more: "stays", "Left as it was", r.stays?.why)
         add("leftListAt", "Left the task manager's list", day(r.leftListAt)); add("onlyCopy", "Only copy", r.onlyCopy ? "Yes" : nil)
         add("ownID", "Id in this app", r.ownID); add("ownLink", "Address in this app", r.ownLink?.absoluteString)
         for (k, v) in r.extras.sorted(by: { $0.key < $1.key }) { add("extras." + k, k, v) }

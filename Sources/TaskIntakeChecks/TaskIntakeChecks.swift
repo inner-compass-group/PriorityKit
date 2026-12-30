@@ -76,6 +76,7 @@ public enum TaskIntakeChecks {
             say(try book(s)?.matches(good) == true, "Failed round: the last good book was not put back")
         }
         part("Whole round") { try wholeRound(makeEmpty(), reopen, say) }
+        part("Next turn") { try nextTurn(makeEmpty, reopen, say) }
         return out
     }
 
@@ -140,6 +141,49 @@ public enum TaskIntakeChecks {
         try round([a2, e]); say(try saved().record("e")?.extras == ["mark": "kept e"] && taken("e") != nil && receipt?.givenBack.isEmpty == true, "give back: undo did not bring the task back as it was")
     }
 
+    /// SDK 1.18: a repeating task that comes round again with the same id and later dates. Finished, dropped, undone and finished again, through your store after
+    /// each step, on one device and then on two that hear of it in another order.
+    static func nextTurn<S: IntakeStore>(_ makeEmpty: () throws -> S, _ reopen: (S) throws -> S, _ tell: (Bool, String) -> Void) throws {
+        func say(_ ok: Bool, _ words: String) { tell(ok, "Next turn: " + words) }
+        let world = try World(); defer { world.close() }
+        let week = 10_080
+        func turn(_ n: Int, repeats: Bool = true) -> PriorityKit.HandOffItem { var i = MadeUp.title("r"); i.due = world.time(n * week); i.repeats = repeats ? "FREQ=WEEKLY" : nil; return i }
+        func round(_ s: inout S, _ item: PriorityKit.HandOffItem, at minutes: Int, now: Int = 900) throws -> (record: IntakeRecord?, done: Bool?) {
+            try world.write(items: [item], at: minutes); var receipt: IntakeReceipt?
+            let r = IntakeRound.run(store: s, shows: all, now: world.time(now), read: world.read, write: { receipt = $0 }, make: { _, _ in })
+            say(r.stopped == nil && r.saved, "a round stopped" + (r.stopped.map { ": " + $0.why } ?? "")); s = try reopen(s)
+            guard case .book(let b) = try s.load() else { return (nil, nil) }
+            return (b.record("r"), receipt?.taken.first { $0.id == "r" }?.done)
+        }
+        func change(_ s: inout S, _ body: (inout IntakeBook) -> Void) throws { try s.change(body); s = try reopen(s) }
+
+        // One device.
+        var s = try makeEmpty()
+        _ = try round(&s, turn(1), at: 10); try change(&s) { $0.finish("r", at: world.time(20)) }
+        var now = try round(&s, turn(1), at: 30); say(now.done == true && now.record?.finishedAt == world.time(20), "a finished turn must be answered as done while the list still has it")
+        now = try round(&s, turn(2), at: 15); say(now.done == true && now.record?.stays == .olderList, "a list written before the finish must not open the task again")
+        now = try round(&s, turn(0), at: 35); say(now.done == true && now.record?.stays == .earlierDate, "a date that moved earlier must leave the task finished, with the reason")
+        now = try round(&s, turn(2), at: 40); say(now.done == false && now.record?.finishedAt == nil && now.record?.item.due == turn(2).due, "the next turn must be open, with its own date, and answered as not done")
+        try change(&s) { $0.finish("r", at: world.time(20)) }; now = try round(&s, turn(2), at: 45); say(now.done == false, "the old finish told again must not finish the next turn")
+        try change(&s) { $0.drop("r", at: world.time(50)) }; now = try round(&s, turn(2), at: 55); say(now.done == true && now.record?.droppedHere == true, "a dropped turn must be saved as dropped, and not be open")
+        now = try round(&s, turn(3), at: 60); say(now.done == false && now.record?.droppedHere == false, "the turn after a dropped one must be open")
+        try change(&s) { $0.finish("r", at: world.time(70)) }; try change(&s) { $0.reopen("r", at: world.time(75)) }; now = try round(&s, turn(3), at: 77); say(now.done == false, "an undone turn must be open")
+        try change(&s) { $0.finish("r", at: world.time(80)) }; now = try round(&s, turn(3), at: 85); say(now.done == true && now.record?.finishedAt == world.time(80), "a turn finished again after an undo must be done")
+
+        // One that does not repeat.
+        s = try makeEmpty(); _ = try round(&s, turn(1, repeats: false), at: 10); try change(&s) { $0.finish("r", at: world.time(20)) }
+        now = try round(&s, turn(2, repeats: false), at: 30); say(now.done == true && now.record?.stays == .doesNotRepeat, "a task that does not repeat must stay finished when its date changes")
+
+        // Two devices: the second one hears of the finish only after it read the next turn.
+        var a = try makeEmpty(), b = try makeEmpty()
+        _ = try round(&a, turn(1), at: 10); _ = try round(&b, turn(1), at: 10)
+        try change(&a) { $0.finish("r", at: world.time(20), turn: IntakeTurn(turn(1))) }; let one = try round(&a, turn(2), at: 30)
+        _ = try round(&b, turn(2), at: 30); try change(&b) { $0.finish("r", at: world.time(20), turn: IntakeTurn(turn(1))) }; let two = try round(&b, turn(2), at: 30)
+        say(one.done == false && two.done == false && one.record?.item.due == two.record?.item.due, "two devices must end the same, whichever hears of the finish first")
+        try change(&b) { $0.finish("r", at: world.time(40)) }; guard case .book(let theirs) = try b.load() else { return say(false, "the book of the second device is gone") }
+        try change(&a) { $0.agree(with: theirs) }; now = try round(&a, turn(2), at: 45); say(now.done == true && now.record?.finishedAt == world.time(40), "what one device's book knows must reach the other")
+    }
+
     /// The names of what differs, never the contents.
     static func differences(_ a: IntakeBook, _ b: IntakeBook) -> [String] {
         var out: [String] = []
@@ -156,6 +200,7 @@ public enum TaskIntakeChecks {
             same(x.takenAt, y.takenAt, "when it was taken"); same(x.savedAt, y.savedAt, "when it was saved"); same(x.finishedAt, y.finishedAt, "when it was finished"); same(x.leftListAt, y.leftListAt, "when it left the list")
             same(x.ownID, y.ownID, "the app's own id"); same(x.ownLink, y.ownLink, "the app's own address"); same(x.onlyCopy, y.onlyCopy, "the only copy mark"); same(x.extras, y.extras, "the app's extra fields")
             same(x.editedHere.sorted(), y.editedHere.sorted(), "which parts were changed here"); same(x.unreadable.sorted(), y.unreadable.sorted(), "which parts could not be read"); same(x.came.sorted(), y.came.sorted(), "which parts came with it")
+            same(x.finishedTurn, y.finishedTurn, "which turn was finished"); same(x.turn, y.turn, "which turn is listed"); same(x.droppedHere, y.droppedHere, "the dropped mark"); same(x.stays?.rawValue, y.stays?.rawValue, "why it stayed as it was")
             same(x.later, y.later, "a word from a later version")
         }
         return Array(Set(out)).sorted()
@@ -228,8 +273,15 @@ enum MadeUp {
                      extras: ["place": "Row 3\n\u{1F3B9}"], editedHere: ["name", "note"], unreadable: ["due", "a part from a later version"],
                      later: ["laterWord": .group(["list": .list([.whole(1), .number(0.1), .flag(true), .null, .text("x")])])])
     }
+    /// A turn that was dropped here, with a list read after it that still has it (SDK 1.18).
+    static func dropped(_ id: String) -> IntakeRecord {
+        func at(_ s: Double) -> Date { Date(timeIntervalSinceReferenceDate: 819_692_000 + s) }
+        var i = title(id), b = IntakeBook(); i.repeats = "FREQ=DAILY"; i.due = at(86_400.25)
+        for s in [0.5, 60.5] { b = IntakeMerge.merge(.init(written: at(s), items: [i]), into: b, now: at(s + 1.75)).book; if s < 1 { b.drop(id, at: at(30.125)) } }
+        return b.records[0]
+    }
     static var book: IntakeBook {
-        IntakeBook(records: [record("one"), IntakeRecord(item: title("two"), takenAt: Date(timeIntervalSinceReferenceDate: 819_692_800.5)), record("three")],
+        IntakeBook(records: [record("one"), IntakeRecord(item: title("two"), takenAt: Date(timeIntervalSinceReferenceDate: 819_692_800.5)), record("three"), dropped("seven")],
                    givenBack: [IntakeAnswer(id: "four", at: Date(timeIntervalSinceReferenceDate: 819_692_800.25), why: "not mine \u{1F642}", record: record("four"), later: ["laterWord": .whole(7)])],
                    refused: [IntakeAnswer(id: "five", at: Date(timeIntervalSinceReferenceDate: 819_692_800.75), why: "made up")], letGo: [IntakeAnswer(id: "six", at: Date(timeIntervalSinceReferenceDate: 819_692_801.75), why: "wrong app")],
                    lastCount: 3, lastWritten: Date(timeIntervalSinceReferenceDate: 819_692_700), later: ["laterWord": .big(18_446_744_073_709_551_615)])

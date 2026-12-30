@@ -6,6 +6,8 @@ enum Plant: String, CaseIterable {
     case keepsAll = "KEEPSALL", takesTwice = "TAKESTWICE", backAfterMove = "BACKAFTERMOVE", extrasLost = "EXTRASLOST", halfSave = "HALFSAVE", unknownLost = "UNKNOWNLOST"
     case newPartsLost = "NEWPARTSLOST", noStepNames = "NOSTEPNAMES", staleParts = "STALEPARTS", namesUndecided = "NAMESUNDECIDED", noWait = "NOWAIT"
     case asksAlways = "ASKSALWAYS", decidesInTime = "DECIDESINTIME", unsureIsYes = "UNSUREISYES", silentCounts = "SILENTCOUNTS", anyMark = "ANYMARK", partialLeaves = "PARTIALLEAVES"
+    /// SDK 1.18, a repeating task that comes round again.
+    case doneByID = "DONEBYID", oldListOpens = "OLDLISTOPENS", anyDateOpens = "ANYDATEOPENS", devicesDisagree = "DEVICESDISAGREE"
     private static let set: Set<Plant> = {
         let env = ProcessInfo.processInfo.environment
         return Set(allCases.filter { env["OFP_PLANT_INTAKE_" + $0.rawValue] != nil })

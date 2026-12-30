@@ -43,11 +43,47 @@ let result = IntakeRound.run(app: "Sample App", shared: shared, receipts: receip
 Compare the parts too, not only the id: `holds` must say no while your file has an older press. Only a plain yes counts. No, nil (not sure), an error, or no answer in 10 seconds for all of them together leaves the task out of the receipt, and it stays in the task manager. So read your file once, before the round asks, as the example does. The receipt says how many were left out (`notHeld`).
 
 ### Finished tasks
-Tell the book first: `store.change { $0.finish(id, at: .now) }`. Then either:
+Tell the book first: `store.change { $0.finish(id, at: .now) }`. A task that repeats: see "A repeating task that comes round again" below. Then either:
 * **keep the finished task in your file, marked finished** (best): `holds` goes on saying yes, and the task manager hears that it is done; or
 * **if your app takes finished tasks out of its file**, answer yes for them: `holds: { task in task.finishedAt != nil || ... }`. The book on this device still has the task whole.
 
 With neither, `holds` says no, nobody hears that it is done, and the task stays open in the task manager. Nothing is lost, but the user sees it again.
+
+## A repeating task that comes round again (1.18)
+
+A repeating task keeps its id at the sender. When the sender finishes its own copy, the next list has the same id with later dates. So a finish in your app is for one turn: the id and that turn's dates.
+
+**What happens by itself**
+
+* The next turn is open again, with its own dates, and the receipt answers it `"done": false`.
+* It opens only for a list that was written after the finish, with a repeat and a later date. The date that counts is the one the repeat moves (`repeatAnchor`), or else the first of due, start and planned that both have.
+* A task that does not repeat stays finished, whatever its date. So does one whose date moved earlier or is missing. `record.stays?.why` says why, in a sentence you can show.
+* A repeating task that is still open here follows a later turn too, because the sender finished the last one itself. A date the user set in your app stays.
+
+**What your app does**
+
+1. In `make`, look for the word `IntakeNews.nextTurn` in `changed`, and open your own item again with the record's dates:
+
+```swift
+case .newerParts(let record, let changed):
+    if changed.contains(IntakeNews.nextTurn), record.finishedAt == nil { open(myItem, due: record.item.due) }
+```
+
+2. When the user finishes a task, name the turn: `book.finish(id, at: .now, turn: record.turn)`. The old call without a turn still works. It means the turn that was listed at that time.
+3. For "drop this one, but keep the next": `book.drop(id, at: .now)`. The receipt has one word for finished and dropped, `done`.
+4. For undo, give the time: `book.reopen(id, at: .now)`.
+
+**With several devices**
+
+Tell every device each finish, drop and undo with its time and its turn, in any order and as often as you like. Or let the books tell each other: `book.agree(with: otherBook)`. Both end the same once they have read the same newest list.
+
+**What the sender must do**
+
+List the repeat and the dates of a task that your app still holds. A list with only the title can't show that a new turn has come, and then the task stays as it was.
+
+**Old and new files**
+
+A book from 1.17 opens in 1.18. A finished task in it opens with its next turn. A book from 1.18 opens in 1.17, which keeps the new word `turns` as it came, but still answers the next turn as finished. If your store has a column for each field, save the whole record as the kit encodes it, or `turns` is lost. `TaskIntakeChecks` finds that.
 
 ## Show the details
 `IntakeDetails(record, locale:, timeZone:).rows` gives every part as a label and a text. A part that could not be read says so.

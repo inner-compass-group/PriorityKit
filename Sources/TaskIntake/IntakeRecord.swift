@@ -11,7 +11,7 @@ public struct IntakeRecord: Codable, Equatable, Sendable, Identifiable {
     public var item: PriorityKit.HandOffItem
     /// When it was first taken, and when its newest parts were saved (the receipt's `at`, H8).
     public var takenAt: Date, savedAt: Date
-    /// When it was finished in your app. nil: open.
+    /// When it was finished in your app. nil: open. It is for one turn (SDK 1.18): the next turn of a repeating task is open again.
     public var finishedAt: Date?
     /// The item it became in your app: your own id, and your own address for it (H12).
     public var ownID: String?
@@ -34,6 +34,8 @@ public struct IntakeRecord: Codable, Equatable, Sendable, Identifiable {
     public var unreadable: Set<String>
     /// Parts that came with the task, whatever happened to them since. `keeps` is worked out from this.
     public var came: Set<String>
+    /// Which turns were finished here, and which the lists named (SDK 1.18).
+    var turns = IntakeTurns()
     /// Words saved by a later version of this package, kept as they are. (Words of the task itself are in `item.extra`.)
     public var later: [String: IntakeWord]
 
@@ -55,7 +57,7 @@ public struct IntakeRecord: Codable, Equatable, Sendable, Identifiable {
 
     // MARK: saving. Dates are written as exact numbers whatever the encoder's own date setting is, so none loses its fraction of a second.
 
-    enum Word: String, CaseIterable { case item, takenAt, savedAt, finishedAt, ownID, ownLink, onlyCopy, leftListAt, extras, editedHere, unreadable, came, undecided, pressedOn }
+    enum Word: String, CaseIterable { case item, takenAt, savedAt, finishedAt, ownID, ownLink, onlyCopy, leftListAt, extras, editedHere, unreadable, came, undecided, pressedOn, turns }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: AnyWord.self)
@@ -72,6 +74,8 @@ public struct IntakeRecord: Codable, Equatable, Sendable, Identifiable {
                   extras: try c.decodeIfPresent([String: String].self, forKey: AnyWord(Word.extras)) ?? [:], editedHere: try words(.editedHere), unreadable: try words(.unreadable),
                   came: c.contains(AnyWord(Word.came)) ? try words(.came) : nil, later: try c.later(than: Word.allCases.map(\.rawValue)))
         undecided = try c.decodeIfPresent(Bool.self, forKey: AnyWord(Word.undecided)) ?? false; pressedOn = try c.decodeIfPresent(String.self, forKey: AnyWord(Word.pressedOn))
+        // Written in a way only a later version knows: kept as it is, and `finishedAt` still says whether the task is open.
+        do { turns = try c.decodeIfPresent(IntakeTurns.self, forKey: AnyWord(Word.turns)) ?? IntakeTurns() } catch { later[Word.turns.rawValue] = try c.decode(IntakeWord.self, forKey: AnyWord(Word.turns)) }
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -83,6 +87,7 @@ public struct IntakeRecord: Codable, Equatable, Sendable, Identifiable {
         try set(takenAt.exact, .takenAt); try set(savedAt.exact, .savedAt); try set(finishedAt?.exact, .finishedAt); try set(ownID, .ownID); try set(ownLink?.absoluteString, .ownLink)
         try set(onlyCopy, .onlyCopy); try set(leftListAt?.exact, .leftListAt); try set(extras.isEmpty ? nil : extras, .extras); try set(came.sorted(), .came); try set(undecided ? true : nil, .undecided); try set(pressedOn, .pressedOn)
         try set(editedHere.isEmpty ? nil : editedHere.sorted(), .editedHere); try set(unreadable.isEmpty ? nil : unreadable.sorted(), .unreadable)
+        if later[Word.turns.rawValue] == nil { try set(turns.isEmpty ? nil : turns, .turns) }
         try c.encode(later: later)
     }
 }
