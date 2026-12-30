@@ -158,7 +158,7 @@ public enum PriorityKit {
     /// What this copy of the SDK is, as the task manager writes it into done files.
     public static var thisSDK: LatestSDK { LatestSDK(version: version, tag: "sdk/PriorityKit/v" + version, notes: releaseNotes) }
     /// One line on what the newest version brings.
-    public static let releaseNotes = "1.16.0: a handed task carries every part it has, project, folders, steps, repeats and reminders too; a part that can't be read keeps the task where it was; ten ways a task could be lost or changed in silence are fixed. Nothing an app must change."
+    public static let releaseNotes = "1.17.0: TaskIntake, one shared part that takes tasks for any app: it saves every part, reads back what it saved, and only then says so. INTAKE.md says how to switch. Nothing an app must change."
     nonisolated(unsafe) static var latestSeen: LatestSDK?
     static func noteLatest(_ l: LatestSDK?) { guard let l else { return }; pingsLock.lock(); latestSeen = l; pingsLock.unlock() }
     /// True when `a` is an older version than `b` ("1.6.0" < "1.10.0").

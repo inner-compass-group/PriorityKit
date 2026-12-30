@@ -2,6 +2,15 @@
 
 One SDK release a week, on Monday, holds everything below. A fix for something broken ships at once. Apps take it with their next normal release, never a release just for the SDK. Every change here must keep the Backward compatibility rules in README.md.
 
+## 1.17.0
+
+Two new products, `TaskIntake` and `TaskIntakeChecks`, and INTAKE.md. One new rule (H33): a receipt may say how many tasks it leaves out, `undecided` and `notHeld`. Both are optional, and older readers pass over them. Nothing apps use already changes.
+- One shared part between reading the hand-off list and writing the receipt. It saves the whole task through its own coding, so a part added later is kept too.
+- A newer press takes away a part that was taken away in the task manager when the list says what is set on the task itself (`own`); never one changed in the app.
+- The receipt promises only what is true: with `asksFirst` a task the user has not decided about is never named, and `holds` leaves out one the app's own file does not hold.
+- A moved task leaves the book only when the device that pressed took that press back (H15), and a partial list never says a task left (H25).
+- Left for later: a mark that tells an app its task was put back in OmniFocus; one id for each press of Move, with a checksum; the contents of attached files.
+
 ## 1.16.0
 
 Old and new read each other both ways: every new word is optional, and fixed sample files from 1.13, 1.14 and 1.15 are read by the 1.16 reader

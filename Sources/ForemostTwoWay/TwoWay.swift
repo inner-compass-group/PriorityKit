@@ -537,10 +537,12 @@ public extension PriorityKit {
     /// saved (H11): every task in `taken` is on disk now, and stays in your app when it leaves the list as moved. Planted fault: OFP_PLANT_NOSAVED.
     /// `at` in `taken` is written in whole seconds, rounded up, so it is never older than the `movedAt` it answers (H10). An id both taken and given back,
     /// or refused, is written only as given back: you don't hold it. Planted faults: OFP_PLANT_ATCUT, OFP_PLANT_TAKENANDBACK.
-    static func writeTaken(app: String, taken: [Taken], givenBack: [GivenBack] = [], refused: [GivenBack] = [], sentCount: Int?, keeps: [HandOffField]? = nil, saved: Bool = false, to folder: URL, seconds: Double = 10) throws {
+    /// undecided, notHeld (H33): how many tasks of the list are not in `taken` because the user has not decided, or your own file does not hold them now.
+    static func writeTaken(app: String, taken: [Taken], givenBack: [GivenBack] = [], refused: [GivenBack] = [], sentCount: Int?, keeps: [HandOffField]? = nil, saved: Bool = false,
+                           undecided: Int? = nil, notHeld: Int? = nil, to folder: URL, seconds: Double = 10) throws {
         struct Entry: Encodable { var id: String; var at: Date; var done: Bool; var link: String?; var movedAt: Date?; var unread: [String]?; var steps: [String]? }
         struct Back: Encodable { var id: String; var at: Date; var why: String }
-        struct File: Encodable { var format: String; var app: String; var taken: [Entry]; var sentCount: Int?; var sentBack: [Back]; var refused: [Back]; var keeps: [String]?; var saved: Bool? }
+        struct File: Encodable { var format: String; var app: String; var taken: [Entry]; var sentCount: Int?; var sentBack: [Back]; var refused: [Back]; var keeps: [String]?; var saved: Bool?; var undecided: Int?; var notHeld: Int? }
         try safeName(app)
         // H6: ten apps wrote this beside their feed, in <shared folder>/, where the task manager never reads it and
         // every app's receipt overwrote the others'. the task manager reads it only in <shared folder>/<App>/, so any other folder is refused.
@@ -552,6 +554,7 @@ public extension PriorityKit {
         if (taken.map(\.id) + givenBack.map(\.id) + refused.map(\.id)).contains(where: { $0.trimmingCharacters(in: .whitespaces).isEmpty }) { bad.append("H2: an entry has no id") }
         for g in givenBack + refused where g.why.trimmingCharacters(in: .whitespaces).isEmpty { bad.append("H5: \(g.id) needs a reason") }
         if let n = sentCount, n < 0 { bad.append("H3: sentCount must not be below 0") }
+        if (undecided ?? 0) < 0 || (notHeld ?? 0) < 0 { bad.append("H33: undecided and notHeld must not be below 0") }
         guard bad.isEmpty else { throw KitError.invalid(bad) }
         let env = ProcessInfo.processInfo.environment, back = env["OFP_PLANT_TAKENANDBACK"] == nil ? Set((givenBack + refused).map(\.id)) : []
         // Less than a thousandth over is a whole second a Double could not hold exactly.
@@ -568,7 +571,7 @@ public extension PriorityKit {
                                          unread: $0.unread.isEmpty ? nil : $0.unread, steps: $0.steps.isEmpty ? nil : $0.steps) }, sentCount: sentCount,
                                      sentBack: givenBack.map { Back(id: $0.id, at: $0.at, why: $0.why) }, refused: refused.map { Back(id: $0.id, at: $0.at, why: $0.why) },
                                      keeps: keeps.map { Set($0).map(\.rawValue).sorted() },
-                                     saved: saved && ProcessInfo.processInfo.environment["OFP_PLANT_NOSAVED"] == nil ? true : nil))
+                                     saved: saved && ProcessInfo.processInfo.environment["OFP_PLANT_NOSAVED"] == nil ? true : nil, undecided: undecided, notHeld: notHeld))
         let file = folder.appendingPathComponent("omnifocus-taken.json")
         let result: Result<Void, Error>? = limited(seconds, on: queue(for: file)) {
             Result {
