@@ -2,6 +2,13 @@
 
 Versions follow semantic versioning: the middle number for new calls or optional fields, the last for fixes. Format names (`priority-feed-v1` and the others) never change meaning; a breaking change gets a `-v2` format.
 
+## 1.15.0
+- Hand-offs can carry a whole task: its note, links, flag, priority and a link back (H8). A receipt can say what the app keeps, that it is saved, and which item each task became (H9, H11, H12), and the list names tasks that were moved so the only copy is never dropped (H10). A receipt says which move it answers, and only that clears the task (H13). When a task is filed for another app that has it now, the first app is told (H14), and an old wrong app mark never takes a task moved since (H4). All of it is optional, and an app on 1.14 keeps working as it is. Fixes: dates with fractions of a second are read, a half written or newer list is never taken as empty, a clock that runs a day ahead is ignored, and a done file is found under either folder name.
+
+Also in 1.15.0: an app holding a moved task with a part it cannot keep says so and the task stays where it was; a second press never writes over a part changed in the app since the first; a "wrong app" mark made on one device is honoured on every device; a list read before a clear never opens the cleared task again.
+
+Not proven yet, said plainly: handing a task over between two computers has a known open case in our combined test (a held task that is not shown, in a few random orders that start from an old saved list; nothing was lost). Handing tasks over stays off by default. Do not read 1.15.0 as "moving a task is safe". Fixes for it come as 1.15.1.
+
 ## 1.14.1
 - A fix. Feeds no longer stop when the last file holds a damaged number, when a device clock ran ahead, or when an extra value is not a number; a group set after an item is made is written in its full form; priorityctl takes the folder to look in. Wording in the docs is cleaned up. Backward compatible with 1.13 and 1.14.0.
 

@@ -70,7 +70,7 @@ import Testing
     func temp() -> URL { FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString) }
 
     /// Spec rules G5.
-    @Test func aMissingFolderIsNotMadeAndTheFileIsWrittenInPlace() throws {
+    @Test func G5_aMissingFolderIsNotMadeAndTheFileIsWrittenInPlace() throws {
         let gone = temp()
         #expect(throws: PriorityKit.KitError.noFolder(gone.path)) { try PriorityKit.writeFeed(app: "S", items: [], to: gone) }
         #expect(!FileManager.default.fileExists(atPath: gone.path))
@@ -91,7 +91,7 @@ import Testing
     }
 
     /// Spec rules G4 D7.
-    @Test func aFileNotOnThisDeviceIsNotOpenedAndANewerOneIsWaitedFor() throws {
+    @Test func G4_D7_aFileNotOnThisDeviceIsNotOpenedAndANewerOneIsWaitedFor() throws {
         let macs = temp(); defer { try? FileManager.default.removeItem(at: macs) }
         func put(_ mac: String, _ written: String) throws -> URL {
             let f = macs.appendingPathComponent(mac).appendingPathComponent("Task Manager")
@@ -109,7 +109,7 @@ import Testing
     }
 
     /// Spec rules D3 D4.
-    @Test func anUndoAtTheSameMomentWinsAndMillisecondsAreKept() {
+    @Test func D3_D4_anUndoAtTheSameMomentWinsAndMillisecondsAreKept() {
         let a = PriorityKit.Done(id: "x", at: now, undone: false), b = PriorityKit.Done(id: "x", at: now, undone: true)
         let r = PriorityKit.actions([a, b], alreadyHandled: [])
         #expect(r.finish.isEmpty && r.reopen == ["x"])
@@ -136,7 +136,7 @@ import Testing
     }
 
     /// Spec rules D5.
-    @Test func onlyWhatThisAppFinishedIsReopened() {
+    @Test func D5_onlyWhatThisAppFinishedIsReopened() {
         let undo = [PriorityKit.Done(id: "mine", at: now, undone: true), PriorityKit.Done(id: "never", at: now, undone: true)]
         #expect(PriorityKit.actions(undo, alreadyHandled: [], finishedHere: ["mine"]).reopen == ["mine"])
         #expect(PriorityKit.actions(undo, alreadyHandled: []).reopen == ["mine", "never"])

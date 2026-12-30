@@ -5,7 +5,7 @@ import Testing
 /// C5: a calendar-requests.json cut short mid-write must not lose every request.
 /// The writer keeps the whole list it replaces beside it, in place. Made-up requests only.
 @Suite struct LastGoodTests {
-    @Test func theListItReplacesIsKeptWhole() throws {
+    @Test func C5_theListItReplacesIsKeptWhole() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("lastgood-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }

@@ -4,23 +4,34 @@ import Foundation
 /// spec, and each feed's SDK and protocol. Reads one level of <shared folder>/ and its "Task Manager" folder only; never scans wider,
 /// and prints ids and rule numbers, never a title.
 public extension PriorityKit {
+    /// One shared file and the rules it breaks.
     struct FileReport: Sendable, Equatable { public var path: String, problems: [String] }
+    /// One feed's SDK, protocol and number.
     struct VersionLine: Sendable, Equatable { public var app: String, mac: String, sdk: String?, route: String?, protocolVersion: Int?, seq: Int?, behind: Bool }
 
-    /// The shared files under `macs`: feeds, done files and calendar requests.
+    /// The shared files under `macs`: feeds, done files, hand-off lists, ranks, requests, receipts and calendar requests, in each device's
+    /// folder or straight in the picked one.
     static func sharedFiles(macs: URL) -> [URL] {
         let fm = FileManager.default
         var out: [URL] = []
-        for mac in ((try? fm.contentsOfDirectory(atPath: macs.path)) ?? []).sorted() {
+        let few = ProcessInfo.processInfo.environment["OFP_PLANT_DOCTORFEW"] != nil   // planted fault: only feeds and done files, as before 1.15.0
+        func shared(_ n: String) -> Bool {
+            n.hasSuffix(" priorities.json") || (n.hasSuffix(".json") && (["Done for "] + (few ? [] : ["For ", "Ranked for ", "Actions for "])).contains { n.hasPrefix($0) })
+        }
+        let names = ((try? fm.contentsOfDirectory(atPath: macs.path)) ?? []).sorted()
+        if !few { out += names.filter { shared($0) || isConflictedCopy($0) }.map { macs.appendingPathComponent($0) } }
+        for mac in names {
             let dir = macs.appendingPathComponent(mac)
-            for sub in [dir] + [deviceSubfolder].compactMap({ $0 }).map({ dir.appendingPathComponent($0) }) {
+            for sub in [dir] + homes(in: dir) {
                 for name in ((try? fm.contentsOfDirectory(atPath: sub.path)) ?? []).sorted()
-                where name.hasSuffix(" priorities.json") || (name.hasPrefix("Done for ") && name.hasSuffix(".json")) || isConflictedCopy(name) {
+                where shared(name) || isConflictedCopy(name) {
                     out.append(sub.appendingPathComponent(name))
                 }
                 for app in ((try? fm.contentsOfDirectory(atPath: sub.path)) ?? []).sorted() {
-                    let c = sub.appendingPathComponent(app).appendingPathComponent("calendar-requests.json")
-                    if fm.fileExists(atPath: c.path) { out.append(c) }
+                    for file in ["calendar-requests.json"] + (few ? [] : ["omnifocus-taken.json"]) {
+                        let c = sub.appendingPathComponent(app).appendingPathComponent(file)
+                        if fm.fileExists(atPath: c.path) { out.append(c) }
+                    }
                 }
             }
         }

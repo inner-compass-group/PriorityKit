@@ -5,7 +5,7 @@ import Foundation
 /// rule number. Empty means the file follows the spec.
 public extension PriorityKit {
     /// The SDK's own version. Raise the middle number for a new call, the last for a fix; the first only with a -v2 format.
-    static let version = "1.14.1"
+    static let version = "1.15.0"
 
     /// A feed ("<App> priorities.json"). Rules F1 to F7, F11, F12 and G2.
     static func conformance(feed data: Data) -> [String] {
@@ -23,7 +23,7 @@ public extension PriorityKit {
         guard let items = (top["items"] as? [[String: Any]])?.map(bare) else { return out + ["F2: items must be a list"] }
         out += finishedProblems(top["finishedHere"], open: Set(items.compactMap { $0["id"] as? String }), written: date(top["written"]))
         out += sealProblems(top, ids: items.map { ($0["id"] as? String) ?? "" })
-        out += removedProblems(top["removed"], open: Set(items.compactMap { $0["id"] as? String }))
+        out += removedProblems(top["removed"], open: Set(items.compactMap { $0["id"] as? String }), written: date(top["written"]), newer: fromNewer(top))
         out += actionProblems(top, items: items)
         if let open = top["open"] { if let n = whole(open), n >= items.count {} else { out.append("F7: open must be a whole number no smaller than the \(items.count) items listed") } }
         var ids = Set<String>()
@@ -98,7 +98,7 @@ public extension PriorityKit {
     static func markProblems(_ v: Any?) -> [String] {
         guard let v else { return [] }
         guard let m = v as? [String: Any], m["name"] as? String == "PriorityKit",
-              m["route"] == nil || ["swift", "script"].contains(m["route"] as? String ?? ""),
+              m["route"] == nil || ["swift", "script"].contains(m["route"] as? String ?? "") || (m["route"] is String && fromNewer(["sdk": m])),
               m["by"] == nil || m["by"] is String,
               let ver = m["version"] as? String, ver.range(of: #"^\d+\.\d+\.\d+$"#, options: .regularExpression) != nil
         else { return ["F13: sdk must be {\"name\": \"PriorityKit\", \"version\": \"x.y.z\"} with optional \"route\": \"script\" or \"swift\" and \"by\""] }
@@ -112,21 +112,31 @@ public extension PriorityKit {
         if let v = top["checksum"], (v as? String) != checksum(ids: ids) { out.append("F15: checksum does not match the item ids (a file cut short or edited by hand)") }
         if let v = top["protocolVersion"], whole(v) != protocolVersion { out.append("F16: protocolVersion must be \(protocolVersion)") }
         if let v = top["capabilities"] {
-            if let list = v as? [String], list.contains("feed"), Set(list).isSubset(of: capabilityNames) {} else {
+            if let list = v as? [String], list.contains("feed"), Set(list).isSubset(of: capabilityNames) || fromNewer(top) {} else {
                 out.append("F16: capabilities must be a list holding \"feed\" and only \(capabilityNames.sorted().joined(separator: ", "))")
             }
         }
         return out
     }
-    /// F17: removed entries have an id and an at, a known why, and are not also open.
-    static func removedProblems(_ v: Any?, open: Set<String>) -> [String] {
+    /// G3: whether a file says it was written by a newer SDK than this one, which may use words this one has not learned (1.15.0: an
+    /// older checker refused a newer, good feed for one new word). Planted fault: OFP_PLANT_CLOSEDLISTS.
+    internal static func fromNewer(_ top: [String: Any]) -> Bool {
+        guard ProcessInfo.processInfo.environment["OFP_PLANT_CLOSEDLISTS"] == nil, let v = (top["sdk"] as? [String: Any])?["version"] as? String else { return false }
+        return older(version, than: v)
+    }
+    /// F17: removed entries have an id (each once) and an at within 30 days, a known why, and are not also open.
+    static func removedProblems(_ v: Any?, open: Set<String>) -> [String] { removedProblems(v, open: open, written: nil, newer: false) }
+    internal static func removedProblems(_ v: Any?, open: Set<String>, written: Date?, newer: Bool) -> [String] {
         guard let v else { return [] }
         guard let list = (v as? [[String: Any]])?.map(bare) else { return ["F17: removed must be a list"] }
-        var out: [String] = []
+        var out: [String] = [], seen = Set<String>()
+        let loose = ProcessInfo.processInfo.environment["OFP_PLANT_REMOVEDLOOSE"] != nil
         for (n, r) in list.enumerated() {
             let id = (r["id"] as? String) ?? ""
+            if !loose, !id.isEmpty, !seen.insert(id).inserted { out.append("F17: \(id) is removed twice") }
+            if !loose, let w = written, let at = date(r["at"]), w.timeIntervalSince(at) > finishedKeep + 86_400 { out.append("F17: removed \(id) is older than 30 days; drop it") }
             if id.isEmpty || date(r["at"]) == nil { out.append("F17: removed entry \(n + 1) needs an id and an ISO 8601 at") }
-            if let w = r["why"], !["deleted", "moved", "notMine"].contains(w as? String ?? "") { out.append("F17: removed \(id) why must be deleted, moved or notMine") }
+            if let w = r["why"], !["deleted", "moved", "notMine"].contains(w as? String ?? ""), !(newer && w is String) { out.append("F17: removed \(id) why must be deleted, moved or notMine") }
             if open.contains(id) { out.append("F17: \(id) is both open and removed") }
         }
         return out
@@ -166,12 +176,90 @@ public extension PriorityKit {
         return out
     }
 
+    static let rankedFormat = "foremost-ranked-v1"
+    /// R1 R2: format, app, written; each id once; rank 1 or more when present; inTodayTop true or false.
+    static func conformance(ranked data: Data) -> [String] {
+        guard let raw = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return ["R1: not a JSON object"] }
+        let top = bare(raw); var out: [String] = []
+        if top["format"] as? String != rankedFormat { out.append("R1: format must be \(rankedFormat)") }
+        if ((top["app"] as? String) ?? "").trimmingCharacters(in: .whitespaces).isEmpty { out.append("R1: no app name") }
+        if date(top["written"]) == nil { out.append("R1/G2: written is missing or not an ISO 8601 date") }
+        guard let items = (top["items"] as? [[String: Any]])?.map(bare) else { return out + ["R2: items must be a list"] }
+        var ids = Set<String>()
+        for (n, i) in items.enumerated() {
+            let id = (i["id"] as? String) ?? ""
+            if id.isEmpty { out.append("R2: item \(n + 1) has no id") } else if !ids.insert(id).inserted { out.append("R2: \(id) appears twice") }
+            if i["rank"] != nil, (whole(i["rank"]) ?? 0) < 1 { out.append("R2: \(id) rank must be 1 or more") }
+            if !isBool(i["inTodayTop"]) { out.append("R2: \(id) inTodayTop must be true or false") }
+        }
+        return out
+    }
+    /// "For <App>.json", the tasks handed to an app. Rules H1, H7, H8 and H10.
+    internal static func conformance(handOff data: Data) -> [String] {
+        guard let raw = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return ["H1: not a JSON object"] }
+        let top = bare(raw); var out: [String] = []
+        if ((top["app"] as? String) ?? "").trimmingCharacters(in: .whitespaces).isEmpty { out.append("H1: no app name") }
+        if date(top["written"]) == nil { out.append("H1/G2: written is missing or not an ISO 8601 date") }
+        guard let items = ((top["items"] ?? [[String: Any]]()) as? [[String: Any]])?.map(bare) else { return out + ["H1: items must be a list"] }
+        if let c = top["count"], whole(c) != items.count { out.append("H1: count says \(whole(c).map(String.init) ?? "?") but \(items.count) tasks are listed") }
+        out += conformance(moved: top)
+        for m in (top["removed"] as? [[String: Any]] ?? []).map(bare) where m["nowIn"] != nil && ((m["nowIn"] as? String) ?? "").trimmingCharacters(in: .whitespaces).isEmpty { out.append("H14: \((m["id"] as? String) ?? "a removed entry") nowIn must be an app's name") }
+        for (n, i) in items.enumerated() {
+            let id = (i["id"] as? String) ?? "", name = id.isEmpty ? "task \(n + 1)" : id
+            if id.isEmpty || !(i["name"] is String) { out.append("H1: \(name) needs an id and a name") }
+            for k in ["due", "start"] where i[k] != nil && date(i[k]) == nil { out.append("H7/G2: \(name) \(k) is not an ISO 8601 date") }
+            if i["minutes"] != nil, whole(i["minutes"]) == nil { out.append("H7: \(name) minutes must be a whole number") }
+            for k in ["note", "omnifocus", "priorityFrom", "repeats"] where i[k] != nil && !(i[k] is String) { out.append("H8: \(name) \(k) must be text") }
+            if i["planned"] != nil, date(i["planned"]) == nil { out.append("H8/G2: \(name) planned is not an ISO 8601 date") }
+            if i["movedAt"] != nil, date(i["movedAt"]) == nil { out.append("H8/G2: \(name) movedAt is not an ISO 8601 date") }
+            if i["links"] != nil, !(i["links"] is [String]) { out.append("H8: \(name) links must be a list of addresses") }
+            for k in ["flagged", "attachment"] where i[k] != nil && !isBool(i[k]) { out.append("H8: \(name) \(k) must be true or false") }
+            if i["priority"] != nil, !(1...5).contains(whole(i["priority"]) ?? 0) { out.append("H8: \(name) priority must be 1 to 5") }
+        }
+        return out
+    }
+    /// H10: the ids that left OmniFocus because the user moved them.
+    internal static func conformance(moved top: [String: Any]) -> [String] {
+        guard let raw = top["moved"] else { return [] }
+        guard let list = raw as? [[String: Any]] else { return ["H10: moved must be a list"] }
+        var seen = Set<String>()
+        return list.map(bare).flatMap { m -> [String] in
+            let id = (m["id"] as? String) ?? ""
+            if id.isEmpty { return ["H10: a moved entry has no id"] }
+            return (seen.insert(id).inserted ? [] : ["H10: \(id) moved twice"]) + (date(m["at"]) == nil ? ["H10/G2: \(id) at is missing or not an ISO 8601 date"] : [])
+        }
+    }
+    /// "omnifocus-taken.json", an app's receipt. Rules H2, H3, H5 and H9. (Version 1 lists plain ids.)
+    internal static func conformance(taken data: Data) -> [String] {
+        guard let raw = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return ["H2: not a JSON object"] }
+        let top = bare(raw); var out: [String] = []
+        if ((top["app"] as? String) ?? "").trimmingCharacters(in: .whitespaces).isEmpty { out.append("H2: no app name") }
+        if let c = top["sentCount"], (whole(c) ?? -1) < 0 { out.append("H3: sentCount must be a whole number, 0 or more") }
+        if top["keeps"] != nil, !(top["keeps"] is [String]) { out.append("H9: keeps must be a list of names") }
+        for k in ["taken", "sentBack", "refused"] where top[k] != nil {
+            guard let list = top[k] as? [Any] else { out.append("H2: \(k) must be a list"); continue }
+            var seen = Set<String>()
+            for (n, e) in list.enumerated() {
+                let d = (e as? [String: Any]).map(bare), id = (e as? String) ?? (d?["id"] as? String) ?? ""
+                if id.isEmpty { out.append("H2: \(k) entry \(n + 1) has no id") } else if k == "taken", !seen.insert(id).inserted { out.append("H2: \(id) taken twice") }
+                if let d, d["at"] != nil, date(d["at"]) == nil { out.append("H2/G2: \(id) at is not an ISO 8601 date") }
+                if let d, d["movedAt"] != nil, date(d["movedAt"]) == nil { out.append("H13/G2: \(id) movedAt is not an ISO 8601 date") }
+                if k != "taken", let d, ((d["why"] as? String) ?? "").trimmingCharacters(in: .whitespaces).isEmpty { out.append("H5: \(id) needs a reason") }
+            }
+        }
+        return out
+    }
+
     /// Picks the check by the file's own format.
     static func conformance(file data: Data) -> [String] {
         switch ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["format"] as? String {
         case doneFormat: return conformance(done: data)
         case calendarFormat: return conformance(calendar: data)
         case changesFormat: return conformance(changes: data)
+        case rankedFormat: return conformance(ranked: data)
+        case "omnifocus-handoff-v1": return conformance(handOff: data)
+        case "omnifocus-taken-v1", "omnifocus-taken-v2": return conformance(taken: data)
+        case let other? where other != feedFormat: return ["F1: unknown format \"\(other)\"; a feed says \(feedFormat)"]
         default: return conformance(feed: data)
         }
     }
@@ -264,7 +352,7 @@ public extension PriorityKit {
                 // C5 (SDK 1.10.2): the file it replaces, when whole, is kept first as "calendar-requests.json.last-good", also in place
                 // (never a temp file renamed in: G5), so a write cut short still leaves a list to read.
                 if let old = try? Data(contentsOf: file), conformance(calendar: old).isEmpty, old != data {
-                    try old.write(to: lastGood(file))
+                    try? old.write(to: lastGood(file))   // a safety copy that fails never stops the new list (1.15.0)
                 }
                 try data.write(to: file)
             }
@@ -310,11 +398,22 @@ public extension PriorityKit {
               let have = (top["sdk"] as? [String: Any])?["version"] as? String else { return nil }
         var newest = version
         if let path, let app = top["app"] as? String,
-           let d = ([deviceSubfolder].compactMap { $0 }.map { path.deletingLastPathComponent().appendingPathComponent($0) } + [path.deletingLastPathComponent()])
-               .lazy.compactMap({ try? Data(contentsOf: $0.appendingPathComponent("Done for \(app).json")) }).first,
+           let d = (homes(in: path.deletingLastPathComponent()) + [path.deletingLastPathComponent()]).lazy.compactMap({ try? Data(contentsOf: $0.appendingPathComponent("Done for \(app).json")) }).first,
            let done = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
            let v = (done["latestSdk"] as? [String: Any])?["version"] as? String, older(newest, than: v) { newest = v }
         return older(have, than: newest) ? "SDK behind: \(have), newest \(newest)" : nil
+    }
+    /// One file as the command line tools check it: what breaks a rule, and what is late (with `strict`, a missing stamp too). One place, so
+    /// foremost-check and priorityctl never disagree (SDK 1.15.0).
+    static func check(file data: Data, at path: URL, strict: Bool) -> (problems: [String], late: String?) {
+        (conformance(file: data) + (strict ? misnamed(data, at: path) : []), behind(feed: data, at: path) ?? (strict ? unstamped(feed: data) : nil))
+    }
+    /// F1, --strict only: "<App> priorities.json" is named for the app inside it.
+    internal static func misnamed(_ data: Data, at path: URL) -> [String] {
+        let file = path.lastPathComponent
+        guard file.hasSuffix(" priorities.json"), let app = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["app"] as? String,
+              file != app + " priorities.json" else { return [] }
+        return ["F1: the file is named \"\(file)\" but its app is \"\(app)\""]
     }
     /// --strict only: a feed with no
     /// sdk stamp can't say how old it is, so the user's own apps fail on it. Without --strict it still passes (G3, oldest feeds read).

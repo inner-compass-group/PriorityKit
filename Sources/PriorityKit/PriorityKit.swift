@@ -81,9 +81,6 @@ public enum PriorityKit {
         public init(id: String, at: Date) { self.id = id; self.at = at }
     }
     /// How long a finished item stays in "finishedHere".
-    /// The shared folder's layout. Default: one flat folder both apps picked, holding every file. A task manager that keeps one
-    /// folder per device sets this to the subfolder name it writes its files into inside each device's folder.
-    nonisolated(unsafe) public static var deviceSubfolder: String? = "Task Manager"
     public static let finishedKeep: TimeInterval = 30 * 86_400
     /// The finished list as it is written: newer than 30 days, one entry per id (the earliest), none that is open again, oldest first.
     public static func finishedList(_ finished: [Finished], open: [Item], now: Date) -> [Finished] {
@@ -161,7 +158,7 @@ public enum PriorityKit {
     /// What this copy of the SDK is, as the task manager writes it into done files.
     public static var thisSDK: LatestSDK { LatestSDK(version: version, tag: "sdk/PriorityKit/v" + version, notes: releaseNotes) }
     /// One line on what the newest version brings.
-    public static let releaseNotes = "1.14.1: a damaged number, a clock that ran ahead or a value that is not a number no longer stops an app's feed; 1.14: groups may be A, B, C, 1, 2, 3 or AA, BB, CC."
+    public static let releaseNotes = "1.15.0: hand-offs and ranks ignore a device whose clock is a day ahead, dates with fractions of a second are read, a failed save never leaves a request marked as started, and the chosen folder is opened once. No change to any file."
     nonisolated(unsafe) static var latestSeen: LatestSDK?
     static func noteLatest(_ l: LatestSDK?) { guard let l else { return }; pingsLock.lock(); latestSeen = l; pingsLock.unlock() }
     /// True when `a` is an older version than `b` ("1.6.0" < "1.10.0").
@@ -177,14 +174,15 @@ public enum PriorityKit {
     /// The ping in the done file each app last read here, sent back by feed() unless the app passes its own.
     nonisolated(unsafe) static var pings: [String: DonePing] = [:]
     static let pingsLock = NSLock()
+    /// The check mark in the done file this app last read here; feed() sends it back (F14).
     public static func lastPing(app: String) -> DonePing? { pingsLock.lock(); defer { pingsLock.unlock() }; return pings[app] }
     static func notePing(_ p: DonePing?, app: String) { guard let p else { return }; pingsLock.lock(); pings[app] = p; pingsLock.unlock() }
 
-    /// The feed as bytes. Throws with the problems if the list is not valid, so a bad list never replaces a good one.
     /// A value an app adds at the top of its feed for itself or for the task manager (Sample App: sentCount, openTotal, from,
     /// libraryChanged). The kit's own keys always win.
     public enum Extra: Sendable, Equatable { case text(String), number(Int), decimal(Double), flag(Bool), date(Date) }
 
+    /// The feed as bytes. Throws with the problems if the list is not valid, so a bad list never replaces a good one.
     public static func feed(app: String, items: [Item], readDoneAt: Date? = nil, doneSeen: DoneSeen? = nil, extras: [String: Extra] = [:],
                             open: Int? = nil, finished: [Finished] = [], pingEcho: DonePing? = nil, seq: Int? = nil,
                             capabilities: Set<String> = ["done"], removed: [Removed] = [], accepts: Set<ChangeKind> = [], acks: [Ack] = [],
@@ -287,9 +285,9 @@ public enum PriorityKit {
     }
 
     final class Box<T>: @unchecked Sendable { var value: T?; init() {} }
-    /// Runs `work` off this thread and waits at most `seconds`; nil when it took longer.
     nonisolated(unsafe) static var queues: [String: DispatchQueue] = [:]
     static let queuesLock = NSLock()
+    /// The one line of writes for a file, so two writers never mix. Inside the SDK; will stop being public in 2.0.
     public static func queue(for file: URL) -> DispatchQueue {
         queuesLock.lock(); defer { queuesLock.unlock() }
         if let q = queues[file.path] { return q }
@@ -301,6 +299,7 @@ public enum PriorityKit {
         queue.async { box.value = work(); done.signal() }
         return done.wait(timeout: .now() + seconds) == .success ? box.value : nil
     }
+    /// Runs `work` off this thread and waits at most `seconds`; nil when it took longer. Call it from a background task: the caller waits.
     public static func limited<T>(_ seconds: Double, _ work: @escaping @Sendable () -> T) -> T? { limited(seconds, pool: .shared, work) }
     /// `pool`: whose count of running reads this joins (tests use their own, so tests running at once never share a count).
     static func limited<T>(_ seconds: Double, pool: Running, _ work: @escaping @Sendable () -> T) -> T? {
@@ -382,17 +381,48 @@ public enum PriorityKit {
         /// Which file was read. When two Macs' files were written in the same second, the later path in sort order wins.
         public var file: URL
     }
+    /// The whole newest done file: its entries, when it was written, its ping and the newest SDK. nil: none yet, or a newer one is still coming.
     public static func readDoneList(app: String, macs: URL, isLocal: @escaping @Sendable (URL) -> Bool = PriorityKit.isLocal,
                                     seconds: Double = 10) -> DoneList? {
         limited(seconds) { scanDone(app: app, macs: macs, isLocal: isLocal) }.flatMap { $0 }
     }
+    /// The name of the task manager's own folder inside each device's folder. Set it only when yours has another name; nil when it writes
+    /// straight in the shared folder.
+    nonisolated(unsafe) public static var deviceSubfolder: String? = "Task Manager"  // name-check: path
+    /// The names that folder has had. Both are read (1.15.0). Planted fault: OFP_PLANT_ONEFOLDER reads only the first.
+    static let homes = ["OmniFocus", "Task"].map { $0 + ($0 == "Task" ? " Manager" : " Priority") }
+    /// The folders to look in for one device: a name of your own and no other; both known names while `deviceSubfolder` was left as it was.
+    /// Planted fault: OFP_PLANT_OWNFOLDER.
+    static func homes(in device: URL, named mine: String? = deviceSubfolder) -> [URL] {
+        let env = ProcessInfo.processInfo.environment, known = env["OFP_PLANT_ONEFOLDER"] == nil ? homes : Array(homes.prefix(1))
+        guard let mine else { return [] }
+        return (homes.contains(mine) || env["OFP_PLANT_OWNFOLDER"] != nil ? known : [mine]).map { device.appendingPathComponent($0) }
+    }
+    /// Every copy of one shared file: in each device's folder, and straight in `macs`.
+    public static func copies(of name: String, macs: URL) -> [URL] {
+        let fm = FileManager.default
+        return (((try? fm.contentsOfDirectory(atPath: macs.path)) ?? []).flatMap { homes(in: macs.appendingPathComponent($0)) } + [macs])
+            .map { $0.appendingPathComponent(name) }.filter { fm.fileExists(atPath: $0.path) }
+    }
+    /// Reads the same dates the checker accepts, fractions of a second too: a file with them passed every check and was then not read
+    /// (SDK 1.15.0). What the SDK writes is unchanged. Planted fault: OFP_PLANT_NOFRACTIONS.
+    public static func decoder() -> JSONDecoder {
+        let d = JSONDecoder()
+        let strict = ProcessInfo.processInfo.environment["OFP_PLANT_NOFRACTIONS"] != nil  // as `.iso8601` reads on older systems
+        d.dateDecodingStrategy = .custom { from in
+            let s = try from.singleValueContainer().decode(String.self)
+            guard !(strict && s.contains(".")), let v = date(s) else {
+                throw DecodingError.dataCorrupted(.init(codingPath: from.codingPath, debugDescription: "not a date (G2)"))
+            }
+            return v
+        }
+        return d
+    }
     typealias Found = DoneList
     static func scanDone(app: String, macs: URL, isLocal: (URL) -> Bool, now: Date = .now) -> Found? {
-        let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601
+        let d = PriorityKit.decoder()
         let fm = FileManager.default
-        let files = (((try? fm.contentsOfDirectory(atPath: macs.path)) ?? []).compactMap { (device: String) -> URL? in
-            deviceSubfolder.map { macs.appendingPathComponent(device).appendingPathComponent($0).appendingPathComponent("Done for \(app).json") }
-        } + [macs.appendingPathComponent("Done for \(app).json")]).filter { fm.fileExists(atPath: $0.path) }
+        let files = PriorityKit.copies(of: "Done for \(app).json", macs: macs)
         var waiting: Date? = nil
         var read: [(file: DoneFile, url: URL)] = []
         for f in files {
@@ -418,12 +448,17 @@ public enum PriorityKit {
     /// "Done for X.json".
     public static func conflictedCopies(of name: String, macs: URL) -> [URL] {
         let fm = FileManager.default, stem = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension
-        let dirs = ((try? fm.contentsOfDirectory(atPath: macs.path)) ?? []).map { macs.appendingPathComponent($0).appendingPathComponent("Task Manager") } + [macs]
+        let dirs = ((try? fm.contentsOfDirectory(atPath: macs.path)) ?? []).flatMap { homes(in: macs.appendingPathComponent($0)) } + [macs]
         return dirs.flatMap { dir in
             ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).filter {
                 $0.hasPrefix(stem + " (") && $0.hasSuffix(")." + ext) && $0.lowercased().contains("conflict")
             }.sorted().map { dir.appendingPathComponent($0) }
         }
+    }
+    /// `newer`, for the readers in ForemostTwoWay (G9). Planted fault: OFP_PLANT_HANDOFFCLOCK goes by the time alone.
+    public static func believed(_ a: (written: Date, url: URL), over b: (written: Date, url: URL), now: Date) -> Bool {
+        if ProcessInfo.processInfo.environment["OFP_PLANT_HANDOFFCLOCK"] != nil { return (a.written, a.url.path) > (b.written, b.url.path) }
+        return newer(a, than: b, now: now)
     }
     /// How far ahead of this Mac's clock a file's `written` may be before it is taken as a wrong clock (SDK 1.12, gap 9).
     public static let clockSlack: TimeInterval = 3600
@@ -459,12 +494,15 @@ public enum PriorityKit {
     /// The first kit's key (seconds), still honored so apps that saved those keys don't act twice.
     static func secondsKey(_ d: Done) -> String { d.id + "|" + String(Int(d.at.timeIntervalSince1970)) + (d.undone ? "|undone" : "") }
 
+    /// Why nothing was written: rules broken (each starts with its number), no such folder, or the drive did not answer in time.
     public enum KitError: Error, Equatable { case invalid([String]), noFolder(String), timedOut(String) }
 
     /// A folder the user picks once in your app (with .fileImporter, folders only), such as one in iCloud Drive, to share through
     /// with apps from any company. Save what they picked, then pass `url()` as the folder to writeFeed(to:) and readDone(macs:).
     public enum SharedFolder {
+        /// Where the choice is kept in the app's settings.
         public static let key = "priorityKitSharedFolder"
+        /// Keeps the folder the user picked. False: macOS gave no lasting permission for it.
         @discardableResult public static func save(_ url: URL, _ d: UserDefaults = .standard) -> Bool {
             #if os(macOS)
             let data = try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
@@ -474,8 +512,13 @@ public enum PriorityKit {
             guard let data else { return false }
             d.set(data, forKey: key); return true
         }
+        /// The picked folder, opened for this app, or nil when none is picked or it is gone.
         public static func url(_ d: UserDefaults = .standard) -> URL? {
+            lock.lock(); defer { lock.unlock() }
             guard let data = d.data(forKey: key) else { return nil }
+            // Opened once and kept: each opening that was never closed used up a little of what a sandboxed app may hold, until it could
+            // no longer open the folder (SDK 1.15.0). Planted fault: OFP_PLANT_STARTEACH.
+            if let o = opened, o.data == data, ProcessInfo.processInfo.environment["OFP_PLANT_STARTEACH"] == nil { return o.url }
             var stale = false
             #if os(macOS)
             let opts: URL.BookmarkResolutionOptions = .withSecurityScope
@@ -483,10 +526,21 @@ public enum PriorityKit {
             let opts: URL.BookmarkResolutionOptions = []
             #endif
             guard let url = try? URL(resolvingBookmarkData: data, options: opts, relativeTo: nil, bookmarkDataIsStale: &stale) else { return nil }
-            _ = url.startAccessingSecurityScopedResource()
+            if let o = opened, o.held { o.url.stopAccessingSecurityScopedResource() }
+            let held = url.startAccessingSecurityScopedResource(); starts += 1
             if stale { save(url, d) }
+            opened = (d.data(forKey: key) ?? data, url, held)
             return url
         }
-        public static func clear(_ d: UserDefaults = .standard) { d.removeObject(forKey: key) }
+        /// Forgets the folder.
+        public static func clear(_ d: UserDefaults = .standard) {
+            lock.lock(); defer { lock.unlock() }
+            if let o = opened, o.held { o.url.stopAccessingSecurityScopedResource() }
+            opened = nil; d.removeObject(forKey: key)
+        }
+        private static let lock = NSLock()
+        nonisolated(unsafe) private static var opened: (data: Data, url: URL, held: Bool)?
+        /// How many times a folder was opened, for the test.
+        nonisolated(unsafe) private(set) static var starts = 0
     }
 }

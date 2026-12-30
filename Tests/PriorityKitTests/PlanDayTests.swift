@@ -26,7 +26,7 @@ import Testing
         #expect(c.plannedDay(calendar: Self.cal("UTC")) == Self.cal("UTC").startOfDay(for: Date(timeIntervalSince1970: 1_800_000_000)))
         #expect(PriorityKit.Change(kind: .snooze, id: "a", date: .now).day == nil)
     }
-    @Test func badDaysAreCaught() throws {
+    @Test func A9_badDaysAreCaught() throws {
         #expect(PriorityKit.day("2026-02-30") == nil)
         #expect(PriorityKit.day("2026-12-3") == nil)
         #expect(PriorityKit.day("2026-12-23") != nil)
@@ -34,7 +34,7 @@ import Testing
         #expect(PriorityKit.conformance(changes: Data(file.utf8)).contains { $0.hasPrefix("A9") })
     }
     /// F21: start and planned go out on each item.
-    @Test func feedItemsCarryStartAndPlanned() throws {
+    @Test func F21_feedItemsCarryStartAndPlanned() throws {
         let start = Date(timeIntervalSince1970: 1_800_000_000), planned = Date(timeIntervalSince1970: 1_800_086_400)
         let data = try PriorityKit.feed(app: "Made Up", items: [.init(id: "a", title: "Try it", priority: 2, start: start, planned: planned)])
         let item = try #require(((try JSONSerialization.jsonObject(with: data) as? [String: Any])?["items"] as? [[String: Any]])?.first)

@@ -72,7 +72,7 @@ import Testing
 
 /// a frozen drive leaves each timed-out read running forever, so stuck reads are capped; past the cap a
 /// read answers nil at once instead of starting one more thread. Spec rule G7.
-@Test func stuckReadsAreCappedSoAFrozenDriveCannotPileUpThreads() {
+@Test func G7_stuckReadsAreCappedSoAFrozenDriveCannotPileUpThreads() {
     // Its own count, so other tests' reads running at the same time never fill it.
     let gate = DispatchSemaphore(value: 0), pool = PriorityKit.Running()
     for _ in 0..<PriorityKit.maxStuck { _ = PriorityKit.limited(0.001, pool: pool) { gate.wait(); return 1 } }

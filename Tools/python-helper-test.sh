@@ -17,4 +17,5 @@ python3 -I -c "import json,sys;d=json.load(open(sys.argv[1]));assert [i['id'] fo
 printf '{"format":"priority-feed-v1","app":"Sample App","written":"2026-12-22T10:00:00-07:00","open":1,"items":[{"id":"a","title":"","priority":2}]}' > "$T/bad.json"
 python3 -I python/foremost_feed.py "$T/bad.json" >/dev/null && { echo "python helper: FAIL stamped a bad list"; exit 1; }
 grep -q '"sdk"' "$T/bad.json" && { echo "python helper: FAIL changed a bad list"; exit 1; }
+sed 's/"title":""/"title":"First","group":7/' "$T/bad.json" > "$T/group.json"; python3 -I python/foremost_feed.py "$T/group.json" >/dev/null && { echo "python helper: FAIL stamped a group that is a number"; exit 1; }
 echo "python helper: ok"

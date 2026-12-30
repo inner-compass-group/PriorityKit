@@ -20,7 +20,7 @@ case "validate":
     var bad = false
     for f in files {
         guard let d = FileManager.default.contents(atPath: f) else { print("\(f): cannot be read"); bad = true; continue }
-        let p = PriorityKit.conformance(file: d), late = PriorityKit.behind(feed: d, at: URL(fileURLWithPath: f))
+        let (p, late) = PriorityKit.check(file: d, at: URL(fileURLWithPath: f), strict: strict)
         if let late { print("\(f): \(strict ? "" : "update available (still works): ")\(late)") }
         if p.isEmpty { print("\(f): follows the task manager API v1 (SDK \(PriorityKit.version))") } else { p.forEach { print("\(f): \($0)") } }
         if !p.isEmpty || (strict && late != nil) { bad = true }

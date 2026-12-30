@@ -31,10 +31,8 @@ public extension PriorityKit {
                           now: Date = .now) -> ReadState {
         limited(seconds) { () -> ReadState in
             if let found = scanDone(app: app, macs: macs, isLocal: isLocal, now: now) { return .ok(count: found.items.count) }
-            let fm = FileManager.default, name = "Done for \(app).json"
-            let files = (((try? fm.contentsOfDirectory(atPath: macs.path)) ?? []).map {
-                macs.appendingPathComponent($0).appendingPathComponent("Task Manager").appendingPathComponent(name)
-            } + [macs.appendingPathComponent(name)]).filter { fm.fileExists(atPath: $0.path) }
+            let name = "Done for \(app).json"
+            let files = PriorityKit.copies(of: name, macs: macs)
             if files.isEmpty { return .missing }
             if files.contains(where: { !isLocal($0) }) { return .downloading }
             return .invalid

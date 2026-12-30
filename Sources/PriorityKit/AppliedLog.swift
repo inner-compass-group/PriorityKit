@@ -29,6 +29,16 @@ public extension PriorityKit {
             try data.write(to: url, options: .atomic)
             if let h = try? FileHandle(forWritingTo: url) { try? h.synchronize(); try? h.close() }
         }
+        /// Puts one entry in and saves; when the save fails the entry is taken back, so a request nothing was done for is asked again and
+        /// never answered "stopped while applying" (SDK 1.15.0). Planted fault: OFP_PLANT_KEEPSTARTED.
+        func keep(_ op: String, _ entry: Entry) throws {
+            let before = entries[op]
+            entries[op] = entry
+            do { try save() } catch {
+                if ProcessInfo.processInfo.environment["OFP_PLANT_KEEPSTARTED"] == nil { entries[op] = before }
+                throw error
+            }
+        }
         /// The answers to send in the feed, newest first.
         public var acks: [Ack] { lock.lock(); defer { lock.unlock() }; return entries.values.compactMap(\.ack).sorted { $0.at > $1.at } }
         /// Ops started and never finished (the app stopped while applying them).
@@ -50,13 +60,12 @@ public extension PriorityKit {
             if let e = log.entries[c.op] {
                 if let a = e.ack { out.append(a); continue }
                 let a = Ack(op: c.op, result: .conflict, at: now, reason: "the app stopped while applying this; read the item again", rev: current(c.id)?.rev)
-                log.entries[c.op]?.ack = a; try log.save(); out.append(a); continue
+                try log.keep(c.op, .init(op: c.op, started: e.started, ack: a)); out.append(a); continue
             }
             // Checked first with no apply, so a request rejected for its own sake never needs a started mark.
             let pre = answer([c], answered: [], current: current, apply: { _ in "probe" }, now: now)[0]
-            if pre.result != .rejected || pre.reason != "probe" { log.entries[c.op] = .init(op: c.op, started: now, ack: pre); try log.save(); out.append(pre); continue }
-            log.entries[c.op] = .init(op: c.op, started: now, ack: nil)
-            try log.save()                                   // durable "started" before the app changes anything
+            if pre.result != .rejected || pre.reason != "probe" { try log.keep(c.op, .init(op: c.op, started: now, ack: pre)); out.append(pre); continue }
+            try log.keep(c.op, .init(op: c.op, started: now, ack: nil))                                   // durable "started" before the app changes anything
             let why = apply(c)
             let a = why.map { Ack(op: c.op, result: .rejected, at: now, reason: $0) } ?? Ack(op: c.op, result: .applied, at: now)
             log.entries[c.op]?.ack = a

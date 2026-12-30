@@ -15,7 +15,7 @@ is never dressed up as a good one). Standard library only, Python 3.8 or newer.
 """
 import hashlib, json, os, sys, time
 
-SDK_VERSION = "1.14.1"  # this kit's own version, the same as its tag sdk/PriorityKit/v1.14.1 (Tools/tag-python-check.sh); checked by Tools/python-helper-test.sh
+SDK_VERSION = "1.15.0"  # this kit's own version, the same as its tag sdk/PriorityKit/v1.15.0 (Tools/tag-python-check.sh); checked by Tools/python-helper-test.sh
 FORMAT = "priority-feed-v1"
 
 
@@ -39,6 +39,8 @@ def problems(feed):
             out.append(f"F2: item {iid} has no title")
         if not isinstance(i, dict) or i.get("priority") not in (1, 2, 3, 4, 5):
             out.append(f"F3: item {iid} has no priority 1 to 5")
+        if isinstance(i, dict) and i.get("group") is not None and i["group"] not in ("A", "B", "C", "1", "2", "3", "AA", "BB", "CC"):
+            out.append(f"F5: item {iid} group must be text, A, B, C, 1, 2, 3, AA, BB or CC")
     return out
 
 
@@ -101,7 +103,7 @@ def read_changes(app, macs):
     Returns the list of requests (dicts), or [] when there is none. A file for another app or with a bad format is skipped."""
     import os
     name = f"Actions for {app}.json"
-    paths = [os.path.join(macs, d, "Task Manager", name) for d in sorted(os.listdir(macs)) if os.path.isdir(os.path.join(macs, d))] if os.path.isdir(macs) else []
+    paths = [os.path.join(macs, d, home, name) for d in sorted(os.listdir(macs)) if os.path.isdir(os.path.join(macs, d)) for home in ("OmniFocus" + " Priority", "Task" + " Manager")] if os.path.isdir(macs) else []
     paths.append(os.path.join(macs, name))
     best = None
     for p in paths:

@@ -36,7 +36,7 @@ import Testing
     }
 
     /// Gap 5: a a cloud drive conflicted copy is never read as the list, and is reported.
-    @Test func F5_aConflictedCopyIsReportedNeverRead() throws {
+    @Test func X5_G8_aConflictedCopyIsReportedNeverRead() throws {
         let root = try Self.folder(); defer { try? FileManager.default.removeItem(at: root) }
         let now = Date()
         try Self.done(root, mac: "Mac1", written: now.addingTimeInterval(-120), id: "real")
@@ -55,7 +55,7 @@ import Testing
 /// Gap 1: a crash between applying a change and answering it never applies it twice, even with no baseRev.
 @Suite struct AppliedLogTests {
     struct Stop: Error {}
-    @Test func F1_aCrashBetweenApplyAndAckNeverAppliesTwice() throws {
+    @Test func X1_aCrashBetweenApplyAndAckNeverAppliesTwice() throws {
         let dir = try FailureSuiteTests.folder(); defer { try? FileManager.default.removeItem(at: dir) }
         let url = dir.appendingPathComponent("applied.json")
         let c = PriorityKit.Change(op: "op-1", kind: .estimate, id: "a", minutes: 30)   // no baseRev: the rev check can't save it
@@ -76,7 +76,7 @@ import Testing
         let third = try PriorityKit.AppliedLog(url: url)
         #expect(try PriorityKit.answer([c], log: third, current: { _ in .init(rev: "2") }, apply: { _ in applied += 1; return nil }).first?.result == .conflict && applied == 1)
     }
-    @Test func F1_normalPassAppliesOnceAndRemembers() throws {
+    @Test func X1_normalPassAppliesOnceAndRemembers() throws {
         let dir = try FailureSuiteTests.folder(); defer { try? FileManager.default.removeItem(at: dir) }
         let url = dir.appendingPathComponent("applied.json"), c = PriorityKit.Change(op: "op-2", kind: .complete, id: "a")
         var n = 0
@@ -86,7 +86,7 @@ import Testing
         let bad = PriorityKit.Change(op: "op-3", kind: .complete, id: "gone")
         #expect(try PriorityKit.answer([bad], log: .init(url: url), current: { _ in nil }, apply: { _ in n += 1; return nil }).first?.result == .rejected && n == 1)
     }
-    @Test func F1_anUnreadableLogStopsInsteadOfStartingEmpty() throws {
+    @Test func X1_anUnreadableLogStopsInsteadOfStartingEmpty() throws {
         let dir = try FailureSuiteTests.folder(); defer { try? FileManager.default.removeItem(at: dir) }
         let url = dir.appendingPathComponent("applied.json"); try Data("{\"entr".utf8).write(to: url)
         #expect(throws: (any Error).self) { try PriorityKit.AppliedLog(url: url) }
@@ -95,7 +95,7 @@ import Testing
 
 /// Gap 7: missing, downloading, invalid, timed out and truly empty are told apart; none is read as an empty list.
 @Suite struct ReadStateTests {
-    @Test func F7_eachWayOfHavingNothingIsNamed() throws {
+    @Test func X7_eachWayOfHavingNothingIsNamed() throws {
         let root = try FailureSuiteTests.folder(); defer { try? FileManager.default.removeItem(at: root) }
         #expect(PriorityKit.doneState(app: "S", macs: root, isLocal: { _ in true }) == .missing)
         let dir = root.appendingPathComponent("Mac1").appendingPathComponent("Task Manager")
@@ -114,7 +114,7 @@ import Testing
 
 /// Gap 6: a Done file and an Actions request finishing the same item run the app's handler once.
 @Suite struct MutatorTests {
-    @Test func F6_bothCompletionPathsRunTheHandlerOnce() throws {
+    @Test func X6_bothCompletionPathsRunTheHandlerOnce() throws {
         var closed: [String: Bool] = ["a": false, "b": false], calls: [PriorityKit.Mutation] = []
         let m = PriorityKit.Mutator(isClosed: { closed[$0] }, handle: { mu in
             calls.append(mu)

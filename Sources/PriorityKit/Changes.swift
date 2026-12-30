@@ -24,9 +24,10 @@ public extension PriorityKit {
         public var minutes: Int?
         /// A6: the item's `rev` when the task manager read it; nil skips the check.
         public var baseRev: String?
-        /// A9 (SDK 1.9.1): for plan, the calendar day as the sender saw it, "YYYY-MM-DD". `date` is that day's local midnight as an instant,
+        /// A9 (SDK 1.10.0): for plan, the calendar day as the sender saw it, "YYYY-MM-DD". `date` is that day's local midnight as an instant,
         /// which a reader in another zone (or one that reads it as UTC) can see as the day before.
         public var day: String?
+        /// The kind, when this SDK knows it.
         public var known: ChangeKind? { ChangeKind(rawValue: kind) }
         public init(op: String = PriorityKit.newOp(), kind: ChangeKind, id: String, at: Date = .now, date: Date? = nil, minutes: Int? = nil, baseRev: String? = nil) {
             self.init(op: op, kind: kind, id: id, at: at, date: date, minutes: minutes, baseRev: baseRev, calendar: .current)
@@ -42,9 +43,11 @@ public extension PriorityKit {
             if let day, let d = PriorityKit.day(day, calendar: calendar) { return d }
             return date.map { calendar.startOfDay(for: $0) }
         }
+        /// A request of a kind this SDK may not know (tests, relays).
         public init(op: String, rawKind: String, id: String, at: Date) { self.op = op; self.kind = rawKind; self.id = id; self.at = at }
     }
 
+    /// applied: done. rejected: not done, with why. conflict: the item changed since it was read (A6).
     enum AckResult: String, Codable, Sendable { case applied, rejected, conflict }
 
     /// The app's answer to one request, sent in its feed's `acks` (A5).
@@ -59,6 +62,7 @@ public extension PriorityKit {
         }
     }
 
+    /// A new request number, never used before (A1).
     static func newOp() -> String { "op-" + UUID().uuidString.lowercased() }
     /// "2026-12-23" for the day `date` falls on in `calendar`.
     static func dayText(_ date: Date, calendar: Calendar = .current) -> String {
@@ -73,6 +77,7 @@ public extension PriorityKit {
         return d
     }
 
+    /// The file as written. Inside the SDK; will stop being public in 2.0.
     struct ChangesFile: Codable {
         var format: String, app: String, written: Date, seq: Int?, count: Int, changes: [Change]
         var sdk: Mark?
@@ -106,6 +111,7 @@ public extension PriorityKit {
         try result.get()
     }
 
+    /// What `readChanges` found. A1: `seq` only goes up; keep the last one you handled and leave a list with a lower one alone.
     struct ChangeList: Sendable, Equatable {
         public var written: Date, seq: Int?, changes: [Change], file: URL
     }
@@ -114,16 +120,16 @@ public extension PriorityKit {
     /// D1 and D7: a newer file still downloading means nil, wait for it). A file that breaks the rules is skipped.
     static func readChanges(app: String, macs: URL, isLocal: @escaping @Sendable (URL) -> Bool = PriorityKit.isLocal, seconds: Double = 10) -> ChangeList? {
         limited(seconds) { () -> ChangeList? in
-            let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601
+            let d = PriorityKit.decoder()
             let fm = FileManager.default
             let name = "Actions for \(app).json"
-            let files = (((try? fm.contentsOfDirectory(atPath: macs.path)) ?? []).map {
-                macs.appendingPathComponent($0).appendingPathComponent("Task Manager").appendingPathComponent(name)
-            } + [macs.appendingPathComponent(name)]).filter { fm.fileExists(atPath: $0.path) }
+            let files = PriorityKit.copies(of: name, macs: macs)
             var waiting: Date?, read: [(ChangesFile, URL)] = []
             for f in files {
                 if isLocal(f) {
-                    if let data = try? Data(contentsOf: f), conformance(changes: data).isEmpty,
+                    // A kind this SDK has not learned leaves the rest readable: `answer` rejects that one request (A2, 1.15.0).
+                    let strict = ProcessInfo.processInfo.environment["OFP_PLANT_STRICTKINDS"] != nil
+                    if let data = try? Data(contentsOf: f), conformance(changes: data).allSatisfy({ !strict && $0.hasPrefix("A2: ") && $0.contains(" kind must be one of ") }),
                        let file = try? d.decode(ChangesFile.self, from: data), file.app == app { read.append((file, f)) }
                 } else {
                     try? fm.startDownloadingUbiquitousItem(at: f)
@@ -162,6 +168,7 @@ public extension PriorityKit {
         return out
     }
 
+    /// A3: what is wrong with a request's value, or nil. Inside the SDK; will stop being public in 2.0.
     static func valueProblem(_ c: Change, _ kind: ChangeKind) -> String? {
         switch kind {
         case .snooze: return c.date == nil ? "snooze needs a date" : nil
@@ -226,8 +233,8 @@ public extension PriorityKit {
         }
         if let acc = top["acceptsActions"] {
             let kinds = (acc as? [Any])?.map { ($0 as? String).flatMap(ChangeKind.init(rawValue:)) }
-            if kinds == nil || kinds!.contains(where: { $0 == nil }) { out.append("F19: acceptsActions must list only \(ChangeKind.allCases.map(\.rawValue).joined(separator: ", "))") }
-            else if Set(kinds!.compactMap { $0 }).count != kinds!.count { out.append("F19: acceptsActions lists a kind twice") }
+            if kinds == nil || (kinds!.contains(where: { $0 == nil }) && !fromNewer(top)) { out.append("F19: acceptsActions must list only \(ChangeKind.allCases.map(\.rawValue).joined(separator: ", "))") }
+            else if Set(kinds!.compactMap { $0 }).count != kinds!.compactMap({ $0 }).count { out.append("F19: acceptsActions lists a kind twice") }
             if let caps = top["capabilities"] as? [String], !(kinds ?? []).isEmpty, !caps.contains("actions") { out.append("F19: acceptsActions needs \"actions\" in capabilities") }
         }
         if let acks = top["acks"] {
