@@ -1,0 +1,5 @@
+{"format": "omnifocus-taken-v2", "app": "S", "sentCount": 2, "saved": true,
+ "keeps": ["due", "flagged", "links", "minutes", "note", "planned", "priority", "start", "tags"],
+ "taken": [{"id": "made-up-1", "at": "2026-12-29T17:00:10Z", "done": false, "link": "sample://item/1", "movedAt": "2026-12-29T16:59:00Z"},
+           {"id": "made-up-2", "at": "2026-12-29T17:00:10Z", "done": false}],
+ "sentBack": [], "refused": []}

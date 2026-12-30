@@ -1,0 +1,8 @@
+{"format": "omnifocus-taken-v2", "app": "S", "sentCount": 2, "saved": true, "kit": "1.16.0", "someLaterWord": {"a": [1, 2]},
+ "keeps": ["due", "files", "flagDate", "flagged", "links", "minutes", "note", "planned", "priority", "project", "repeatHow", "repeats", "start", "steps", "tags"],
+ "taken": [{"id": "made-up-1", "at": "2027-01-08T17:00:10Z", "done": false, "link": "sample://item/1", "movedAt": "2027-01-08T16:59:00Z",
+            "pressedOn": "Mac A", "parts": ["due", "flagDate", "links", "note", "project"], "steps": ["made-up-1c", "made-up-1b", "made-up-1a"],
+            "files": ["0000000000000000000000000000000000000000000000000000000000000000"], "someLaterWord": true},
+           {"id": "made-up-2", "at": "2027-01-08T17:00:10Z", "done": false}],
+ "sentBack": [], "refused": [],
+ "returned": [{"id": "made-up-4", "at": "2027-01-08T16:30:00Z"}]}

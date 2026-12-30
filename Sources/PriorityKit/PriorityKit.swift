@@ -158,7 +158,7 @@ public enum PriorityKit {
     /// What this copy of the SDK is, as the task manager writes it into done files.
     public static var thisSDK: LatestSDK { LatestSDK(version: version, tag: "sdk/PriorityKit/v" + version, notes: releaseNotes) }
     /// One line on what the newest version brings.
-    public static let releaseNotes = "1.15.0: hand-offs and ranks ignore a device whose clock is a day ahead, dates with fractions of a second are read, a failed save never leaves a request marked as started, and the chosen folder is opened once. No change to any file."
+    public static let releaseNotes = "1.16.0: a handed task carries every part it has, project, folders, steps, repeats and reminders too; a part that can't be read keeps the task where it was; ten ways a task could be lost or changed in silence are fixed. Nothing an app must change."
     nonisolated(unsafe) static var latestSeen: LatestSDK?
     static func noteLatest(_ l: LatestSDK?) { guard let l else { return }; pingsLock.lock(); latestSeen = l; pingsLock.unlock() }
     /// True when `a` is an older version than `b` ("1.6.0" < "1.10.0").
@@ -194,24 +194,36 @@ public enum PriorityKit {
                                         flagDate: $0.goal, minutes: $0.minutes, note: words($0), link: $0.link?.absoluteString, group: $0.group.map { group($0) ?? $0 },
                                         rank: $0.rank, restricted: $0.restricted, rev: $0.rev, start: $0.start, planned: $0.planned) }
         let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; e.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try e.encode(FeedFile(format: feedFormat, app: app, written: now, readDoneAt: readDoneAt, doneSeen: doneSeen, open: open ?? rows.count, items: rows,
+        let file = FeedFile(format: feedFormat, app: app, written: now, readDoneAt: readDoneAt, doneSeen: doneSeen, open: open ?? rows.count, items: rows,
                                                     finishedHere: finished.isEmpty ? nil : finishedList(finished, open: items, now: now),
                                                     pingEcho: pingEcho ?? lastPing(app: app), seq: seq, count: rows.count,
                                                     checksum: checksum(ids: rows.map(\.id)),
                                                     capabilities: (capabilities.union(["feed"]).union(finished.isEmpty ? [] : ["finishedHere"])
                                                         .union(accepts.isEmpty ? [] : ["actions"])).sorted(),
                                                     removed: removedList(removed, open: items, now: now),
-                                                    acceptsActions: accepts.isEmpty ? nil : accepts.map(\.rawValue).sorted(), acks: acks.isEmpty ? nil : acks))
-        guard !extras.isEmpty, var top = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return try checked(data) }
-        let iso = ISO8601DateFormatter()
+                                                    acceptsActions: accepts.isEmpty ? nil : accepts.map(\.rawValue).sorted(), acks: acks.isEmpty ? nil : acks)
         // The kit's own keys always win, set or not.
         let reserved: Set<String> = ["format", "app", "written", "readDoneAt", "doneSeen", "open", "items", "finishedHere", "sdk", "pingEcho", "seq", "count", "checksum",
                                      "protocolVersion", "capabilities", "removed", "acceptsActions", "acks"]
-        for (k, v) in extras where top[k] == nil && !reserved.contains(k) {
-            switch v { case .text(let x): top[k] = x; case .number(let x): top[k] = x; case .decimal(let x): if x.isFinite { top[k] = x }  // JSON has no NaN or infinity (1.14.1)
-                       case .flag(let x): top[k] = x; case .date(let x): top[k] = iso.string(from: x) }
+        // Written in one go (SDK 1.16): read back through JSONSerialization to add them, a title or note lost an unseen mark (U+FEFF) at its start.
+        return try checked(e.encode(WithExtras(file: file, extras: extras.filter { !reserved.contains($0.key) })))
+    }
+    private struct WithExtras: Encodable {
+        struct Key: CodingKey { var stringValue: String; var intValue: Int? { nil }; init(_ s: String) { stringValue = s }; init?(stringValue s: String) { stringValue = s }; init?(intValue: Int) { nil } }
+        var file: FeedFile, extras: [String: Extra]
+        func encode(to encoder: Encoder) throws {
+            try file.encode(to: encoder)
+            var c = encoder.container(keyedBy: Key.self)
+            for (k, v) in extras {
+                switch v {
+                case .text(let x): try c.encode(x, forKey: Key(k))
+                case .number(let x): try c.encode(x, forKey: Key(k))
+                case .decimal(let x): if x.isFinite { try c.encode(x, forKey: Key(k)) }  // JSON has no NaN or infinity (1.14.1)
+                case .flag(let x): try c.encode(x, forKey: Key(k))
+                case .date(let x): try c.encode(x, forKey: Key(k))
+                }
+            }
         }
-        return try checked(JSONSerialization.data(withJSONObject: top, options: [.prettyPrinted, .sortedKeys]))
     }
     /// F17: newer than 30 days, one per id (the latest), none still open, oldest first.
     public static func removedList(_ removed: [Removed], open: [Item], now: Date) -> [Removed]? {
@@ -271,9 +283,7 @@ public enum PriorityKit {
                 try before?(file)
                 // F15: one more than the file already there, worked out on the file's own queue so two writes never share a number.
                 let data = try build(nextSeq(file))
-                try data.write(to: file, options: inPlace ? [] : .atomic)
-                // Read back: a write the disk cut short is written once more (F15; the reader also checks count and checksum).
-                if (try? Data(contentsOf: file)) != data { try data.write(to: file, options: inPlace ? [] : .atomic) }
+                try replace(file, with: data, inPlace: inPlace)
                 // D9: "<App> sdk-update.txt" beside the feed says a newer SDK exists, for the app's own checks; gone once current.
                 let note = folder.appendingPathComponent("\(app) sdk-update.txt")
                 if let line = sdkUpdateLine { try? Data((line + "\n").utf8).write(to: note) }
@@ -286,12 +296,57 @@ public enum PriorityKit {
 
     final class Box<T>: @unchecked Sendable { var value: T?; init() {} }
     nonisolated(unsafe) static var queues: [String: DispatchQueue] = [:]
+    nonisolated(unsafe) static var realPaths: [String: String] = [:]
     static let queuesLock = NSLock()
     /// The one line of writes for a file, so two writers never mix. Inside the SDK; will stop being public in 2.0.
     public static func queue(for file: URL) -> DispatchQueue {
+        // By where the file really is, so a shortcut to its folder, or other capitals in its path, share one line (SDK 1.16, break test 9). A drive that
+        // does not answer never holds this up (G4). Planted fault: OFP_PLANT_LINEBYPATH.
+        // Looked up once for each path and remembered: a file already written keeps its line even while its drive is slow to answer.
+        let folder = file.deletingLastPathComponent(), given = file.standardizedFileURL.path, byPath = ProcessInfo.processInfo.environment["OFP_PLANT_LINEBYPATH"] != nil
+        queuesLock.lock(); var key = byPath ? given : realPaths[given]; queuesLock.unlock()
+        if key == nil, let real = limited(1, { folder.resolvingSymlinksInPath().appendingPathComponent(file.lastPathComponent).standardizedFileURL.path }) {
+            key = real.precomposedStringWithCanonicalMapping.lowercased()
+            queuesLock.lock(); realPaths[given] = key; queuesLock.unlock()
+        }
+        return line(key ?? given.precomposedStringWithCanonicalMapping.lowercased(), file)
+    }
+    private static func line(_ key: String, _ file: URL) -> DispatchQueue {
         queuesLock.lock(); defer { queuesLock.unlock() }
-        if let q = queues[file.path] { return q }
-        let q = DispatchQueue(label: "PriorityKit.write." + file.lastPathComponent); queues[file.path] = q; return q
+        if let q = queues[key] { return q }
+        let q = DispatchQueue(label: "PriorityKit.write." + file.lastPathComponent); queues[key] = q; return q
+    }
+    /// Writes a shared file in place (G5) and reads it back; one the disk cut short is written once more (F15). When a write fails partway, as on a full
+    /// disk, what was there is put back (emptying the file made the room for it), and a piece of a file that was not there before goes away (SDK 1.16, break
+    /// test 6). Inside the SDK; will stop being public in 2.0. Planted fault: OFP_PLANT_NOPUTBACK.
+    public static func replace(_ file: URL, with data: Data, inPlace: Bool = true) throws {
+        let fm = FileManager.default, was = fm.fileExists(atPath: file.path)
+        // Never opens a copy that is only in the cloud: that would wait for its download (G4).
+        let old = inPlace && was && isLocal(file) ? try? Data(contentsOf: file) : nil
+        do {
+            try data.write(to: file, options: inPlace ? [] : .atomic)
+            if (try? Data(contentsOf: file)) != data { try data.write(to: file, options: inPlace ? [] : .atomic) }
+        } catch {
+            // A write by way of a second file never touched the old one.
+            if inPlace, ProcessInfo.processInfo.environment["OFP_PLANT_NOPUTBACK"] == nil {
+                if let old { try? old.write(to: file) } else if !was { try? fm.removeItem(at: file) }
+            }
+            throw error
+        }
+    }
+    /// When a list that can't be read last changed. A date from a clock over an hour ahead is not believed (G9): when it arrived or changed on
+    /// this device stands in, so it holds the others up for 60 days at most, never until that date. Planted fault: OFP_PLANT_AHEADFILE.
+    public static func lastChange(_ file: Date?, here: Date?, now: Date) -> Date {
+        guard let file, file > now.addingTimeInterval(PriorityKit.clockSlack), ProcessInfo.processInfo.environment["OFP_PLANT_AHEADFILE"] == nil else { return file ?? .distantFuture }
+        return min(here ?? now, now)
+    }
+    /// When a shared file that is here holds no whole JSON (cut short, empty, or it can't be opened), when it was last changed: it may be the newest, so an older one
+    /// from another device never stands in for it. nil: it is whole. Inside the SDK. Planted fault: OFP_PLANT_HALFSKIPPED.
+    public static func halfWritten(_ file: URL, _ data: Data?, now: Date) -> Date? {
+        guard ProcessInfo.processInfo.environment["OFP_PLANT_HALFSKIPPED"] == nil else { return nil }
+        if let data, (try? JSONSerialization.jsonObject(with: data)) != nil { return nil }
+        let v = try? file.resourceValues(forKeys: [.contentModificationDateKey, .attributeModificationDateKey])
+        return lastChange(v?.contentModificationDate, here: v?.attributeModificationDate, now: now)
     }
     /// Runs `work` on `queue` (a private serial queue, which never waits on the shared pool) and waits at most `seconds`.
     public static func limited<T>(_ seconds: Double, on queue: DispatchQueue, _ work: @escaping @Sendable () -> T) -> T? {
@@ -427,7 +482,9 @@ public enum PriorityKit {
         var read: [(file: DoneFile, url: URL)] = []
         for f in files {
             if isLocal(f) {
-                if let data = try? Data(contentsOf: f), let file = try? d.decode(DoneFile.self, from: data) { read.append((file, f)) }
+                let data = try? Data(contentsOf: f)
+                if let file = data.flatMap({ try? d.decode(DoneFile.self, from: $0) }) { read.append((file, f)) }
+                else if let changed = halfWritten(f, data, now: now) { waiting = max(waiting ?? .distantPast, changed) }
             } else {
                 try? fm.startDownloadingUbiquitousItem(at: f)
                 let changed = (try? f.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantFuture

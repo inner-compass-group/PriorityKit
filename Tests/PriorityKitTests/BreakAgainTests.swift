@@ -20,6 +20,8 @@ import PriorityKit
         #expect(read() == nil, "two tasks sent and none named: an app would drop both")
     }
     @Test func aListWhoseItemsAreNullSaysNothing() throws { try put("M", #"{\#(head),"written":"\#(t(-10))","count":2,"items":null}"#); #expect(read() == nil) }
+    /// With no count, or a count of 0, the count check can't see it. Plant: OFP_PLANT_NOITEMS=1.
+    @Test(arguments: ["", #","count":0"#]) func aListWithNoItemsPartAndNoCountSaysNothing(_ count: String) throws { try put("M", #"{\#(head),"written":"\#(t(-10))"\#(count)}"#); #expect(read() == nil) }
     @Test func anEmptyListIsStillAnAnswer() throws { try put("M", #"{\#(head),"written":"\#(t(-10))","count":0,"items":[]}"#); #expect(read()?.items.isEmpty == true) }
     /// A mark with a blank id is passed over; an item with one could be any task. Plant: OFP_PLANT_BLANKID=1.
     @Test func aBlankIdNamesNothing() throws {
@@ -42,7 +44,7 @@ import PriorityKit
         #expect(PriorityKit.lastChange(came, here: now, now: now) == came, "a believable date stands")
         #expect(PriorityKit.lastChange(nil, here: now, now: now) == .distantFuture)
     }
-    /// a source app, Dec 28 2026: the row and the moved task are told as one by the link both carry. Plant: OFP_PLANT_ANYTAKENLINK=1.
+    /// A source app, Dec 28 2026: the row and the moved task are told as one by the link both carry. Plant: OFP_PLANT_ANYTAKENLINK=1.
     @Test func H12_theReceiptSaysWhichItemATaskBecame() throws {
         let f = FileManager.default.temporaryDirectory.appendingPathComponent("again-\(UUID().uuidString)/App"); try FileManager.default.createDirectory(at: f, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: f.deletingLastPathComponent()) }

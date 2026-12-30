@@ -2,6 +2,9 @@
 
 Versions follow semantic versioning: the middle number for new calls or optional fields, the last for fixes. Format names (`priority-feed-v1` and the others) never change meaning; a breaking change gets a `-v2` format.
 
+## 1.16.0
+- A handed task now carries every part the task manager can read: project and folders, steps inside a task, how a repeat runs, reminders, dates that follow the time zone, when it was added and changed, tag ids and inbox. `keeps` has a word for each. A part that can't be read is named, its raw value is kept, and the task stays where it is. A task with no title, or with repeat settings and no repeat rule, counts as not whole. New: `handOffState` says why a hand-off list can't be read, and `unreadLine` names the parts that did not come through. Fixes for full disks, half written files, wrong clocks, days with no time and planned days on other calendars. Not in it: the contents of attached files, when a repeat ends, and the styling of a note; a task with one of these stays where it is. No file changes its format, and older apps read everything as before.
+
 ## 1.15.0
 - Hand-offs can carry a whole task: its note, links, flag, priority and a link back (H8). A receipt can say what the app keeps, that it is saved, and which item each task became (H9, H11, H12), and the list names tasks that were moved so the only copy is never dropped (H10). A receipt says which move it answers, and only that clears the task (H13). When a task is filed for another app that has it now, the first app is told (H14), and an old wrong app mark never takes a task moved since (H4). All of it is optional, and an app on 1.14 keeps working as it is. Fixes: dates with fractions of a second are read, a half written or newer list is never taken as empty, a clock that runs a day ahead is ignored, and a done file is found under either folder name.
 

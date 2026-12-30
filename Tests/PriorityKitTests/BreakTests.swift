@@ -54,7 +54,14 @@ import PriorityKit
     @Test func oneBadMarkDoesNotLoseTheList() throws { let d = Desk(); try d.put("M", d.list(-10, a, #","removed":[{"at":"x"},{"id":"z"}]"#)); #expect(d.read()?.items.map(\.id) == ["a"]) }
     @Test func everyPartOfTheWrongKindReadsAsMissing() throws {
         let d = Desk(); try d.put("M", d.list(-10, #"{"id":"a","name":"A","project":7,"folders":"x","tags":[1],"why":null,"tagged":"yes","due":"soon","minutes":"30","start":5,"note":["n"],"links":"http://x","omnifocus":1,"flagged":"true","priority":"1","priorityFrom":3,"repeats":{},"attachment":0,"movedAt":"then"}"#))
-        let i = d.read()?.items.first; #expect(i == PriorityKit.HandOffItem(id: "a", name: "A"))
+        var want = PriorityKit.HandOffItem(id: "a", name: "A")
+        // SDK 1.16 (H16): each is still missing, and now named. `why` is null, which is simply missing; `priorityFrom` is not looked at without a priority.
+        want.unread = ["attachment", "due", "flagged", "folders", "links", "minutes", "movedAt", "note", "omnifocus", "priority", "project", "repeats", "start", "tagged", "tags"]
+        // SDK 1.16 (H23): and the raw value of each is kept, so saving it loses nothing.
+        want.extra = ["project": .int(7), "folders": .text("x"), "tags": .list([.int(1)]), "tagged": .text("yes"), "due": .text("soon"), "minutes": .text("30"), "start": .int(5),
+                      "note": .list([.text("n")]), "links": .text("http://x"), "omnifocus": .int(1), "flagged": .text("true"), "priority": .text("1"), "priorityFrom": .int(3),
+                      "repeats": .object([:]), "attachment": .int(0), "movedAt": .text("then")]
+        let i = d.read()?.items.first; #expect(i == want)
     }
     @Test func aWrongPriorityIsNone() throws {
         for p in ["0", "6", "-1", "99999999999999999999", "2.5", "null"] { let d = Desk(); try d.put("M", d.list(-10, #"{"id":"a","name":"A","priority":\#(p),"priorityFrom":"title"}"#)); let i = d.read()?.items.first; #expect(i?.id == "a" && i?.priority == nil && i?.priorityFrom == nil, "\(p)") }

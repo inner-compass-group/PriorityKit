@@ -66,13 +66,20 @@ public extension PriorityKit {
     static func newOp() -> String { "op-" + UUID().uuidString.lowercased() }
     /// "2026-12-23" for the day `date` falls on in `calendar`.
     static func dayText(_ date: Date, calendar: Calendar = .current) -> String {
-        let c = calendar.dateComponents([.year, .month, .day], from: date)
+        let c = gregorian(calendar).dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+    }
+    /// "YYYY-MM-DD" is always a day of the ordinary calendar (A9, ISO 8601), whatever calendar the device shows; only the time zone is the caller's (SDK 1.16,
+    /// break test 3). Planted fault: OFP_PLANT_THEIRCALENDAR.
+    internal static func gregorian(_ calendar: Calendar) -> Calendar {
+        guard ProcessInfo.processInfo.environment["OFP_PLANT_THEIRCALENDAR"] == nil else { return calendar }
+        var g = Calendar(identifier: .gregorian); g.timeZone = calendar.timeZone; return g
     }
     /// Local midnight of "YYYY-MM-DD" in `calendar`, or nil when it is not such a day.
     static func day(_ text: String, calendar: Calendar = .current) -> Date? {
         let p = text.split(separator: "-").compactMap { Int($0) }
         guard p.count == 3, text.count == 10, (1...12).contains(p[1]), (1...31).contains(p[2]) else { return nil }
+        let calendar = gregorian(calendar)
         guard let d = calendar.date(from: DateComponents(year: p[0], month: p[1], day: p[2])), calendar.component(.day, from: d) == p[2] else { return nil }
         return d
     }
@@ -104,7 +111,7 @@ public extension PriorityKit {
             Result {
                 var isDir: ObjCBool = false
                 guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDir), isDir.boolValue else { throw KitError.noFolder(folder.path) }
-                try changesFile(app: app, changes: changes, accepts: accepts, seq: nextSeq(file, now: now), now: now).write(to: file)
+                try replace(file, with: changesFile(app: app, changes: changes, accepts: accepts, seq: nextSeq(file, now: now), now: now))
             }
         }
         guard let result else { throw KitError.timedOut(folder.path) }
@@ -125,18 +132,21 @@ public extension PriorityKit {
             let name = "Actions for \(app).json"
             let files = PriorityKit.copies(of: name, macs: macs)
             var waiting: Date?, read: [(ChangesFile, URL)] = []
+            let now = Date()
             for f in files {
                 if isLocal(f) {
                     // A kind this SDK has not learned leaves the rest readable: `answer` rejects that one request (A2, 1.15.0).
                     let strict = ProcessInfo.processInfo.environment["OFP_PLANT_STRICTKINDS"] != nil
-                    if let data = try? Data(contentsOf: f), conformance(changes: data).allSatisfy({ !strict && $0.hasPrefix("A2: ") && $0.contains(" kind must be one of ") }),
+                    let bytes = try? Data(contentsOf: f)
+                    // Half written: it may be the newest, so an older list never stands in for it (SDK 1.16, break test 5).
+                    if let changed = halfWritten(f, bytes, now: now) { waiting = max(waiting ?? .distantPast, changed); continue }
+                    if let data = bytes, conformance(changes: data).allSatisfy({ !strict && $0.hasPrefix("A2: ") && $0.contains(" kind must be one of ") }),
                        let file = try? d.decode(ChangesFile.self, from: data), file.app == app { read.append((file, f)) }
                 } else {
                     try? fm.startDownloadingUbiquitousItem(at: f)
                     waiting = max(waiting ?? .distantPast, (try? f.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantFuture)
                 }
             }
-            let now = Date()
             guard let pick = read.max(by: { PriorityKit.newer(($1.0.written, $1.1), than: ($0.0.written, $0.1), now: now) }) else { return nil }
             if let w = waiting, w > pick.0.written { return nil }
             return ChangeList(written: pick.0.written, seq: pick.0.seq, changes: pick.0.changes, file: pick.1)

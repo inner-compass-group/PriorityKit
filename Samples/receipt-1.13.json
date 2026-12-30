@@ -1,0 +1,4 @@
+{"format": "omnifocus-taken-v2", "app": "S", "sentCount": 3,
+ "taken": [{"id": "made-up-1", "at": "2026-12-23T20:11:00Z", "done": false}, {"id": "made-up-2", "at": "2026-12-23T20:12:00Z", "done": true}],
+ "sentBack": [{"id": "made-up-4", "at": "2026-12-23T20:13:00Z", "why": "not for this app"}],
+ "refused": [{"id": "made-up-5", "at": "2026-12-23T20:11:00Z", "why": "made-up reason"}]}

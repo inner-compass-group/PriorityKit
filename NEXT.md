@@ -2,6 +2,29 @@
 
 One SDK release a week, on Monday, holds everything below. A fix for something broken ships at once. Apps take it with their next normal release, never a release just for the SDK. Every change here must keep the Backward compatibility rules in README.md.
 
+## 1.16.0
+
+Old and new read each other both ways: every new word is optional, and fixed sample files from 1.13, 1.14 and 1.15 are read by the 1.16 reader
+and the other way round (Samples/, Tests/PriorityKitTests/OldAndNewFilesTests.swift, OldAndNewReceiptsTests.swift).
+- H15: only the device where Move was pressed can release that press. `HandOffList.drops(id, movedAt:pressedOn:sawMoved:)`; the reader hands
+  over `pressedOn`, matched by the press's time. A Wrong App entry may carry `tookBack`, and a list may say `kit`.
+- H16: whole or not at all. `HandOffItem.unread` names each word that was in the list and could not be read; its press is not answered and
+  the receipt entry says `unread`.
+- Ten problems from the Dec 30 2026 break test (tests ProblemTests, BreakTestMore, ManyTasksTests with 6,000 made-up tasks, BadMomentTests). No file changes its format:
+  1 a lost part is never answered for (H16 already did this); 2 a day with no time reads as 5 PM that day (due, start, planned; the checker still asks for full dates);
+  3 a planned day is the same day on a Thai, Japanese, Hebrew or Islamic calendar (A9); 4 a list that does not add up is unreadable (H29);
+  5 a half written done, rank or request file is waited for, not replaced by an older one (D7); 6 a failed write puts the earlier file back (G5);
+  7 the newer list's words win for one press, and 8 a fast clock never wins a moved task (G9); 9 a shortcut to a folder shares its line of writes;
+  10 the checker names every broken part of a task and of a receipt.
+- An eleventh, found by the same made-up tasks on a Mac: a feed with extra fields, and every calendar list, dropped an unseen mark (U+FEFF) at the start of a title, note or place. Fixed.
+- New: `handOffState` says why a hand-off list can't be read (H27); `item.unreadLine` and `unreadNames` name what did not come through (H28).
+- From a second review (tests SecondReviewTests): a task with no title in the list, or with how a repeat runs and no rule, is not whole; a long number in a word this kit does not know keeps every digit; steps nested far past the limit never use up the reader's room.
+- Left for a later format change: a checksum of each task's contents.
+- H17 to H26: reminders, dates that follow the time zone, how a repeat runs, tasks inside a task, added and changed, tag ids, inbox, what is set on the task itself (`own`),
+  raw values kept, a record for the app's own fields (`HandOffRecord`), and one details list (`details(day:)`).
+- `project` and `folders` are two words in `keeps` (H21).
+- Not in it, so a task that has one stays in OmniFocus: the contents of attached files (next version), when a repeat ends, and the styling of a note.
+
 ## Next
 - 1.15.0, fixes from the Dec 25 2026 code review (branch sdk-1142, tests FixTests1142). No change to any file format but the new optional hand-off parts (H8 to H10):
   - Hand-offs and ranks ignore a device whose clock is a day ahead (G9), as done files already did.

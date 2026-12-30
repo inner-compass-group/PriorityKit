@@ -45,7 +45,10 @@ public extension PriorityKit {
                     try? fm.startDownloadingUbiquitousItem(at: f)
                     waiting = max(waiting ?? .distantPast, (try? f.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantFuture); continue
                 }
-                guard let data = try? Data(contentsOf: f), conformance(ranked: data).isEmpty, let file = try? d.decode(File.self, from: data), file.app == app else { continue }
+                let bytes = try? Data(contentsOf: f)
+                // Half written: it may be the newest, so an older list never stands in for it (SDK 1.16, break test 5).
+                if let changed = halfWritten(f, bytes, now: now) { waiting = max(waiting ?? .distantPast, changed); continue }
+                guard let data = bytes, conformance(ranked: data).isEmpty, let file = try? d.decode(File.self, from: data), file.app == app else { continue }
                 if best.map({ PriorityKit.believed((file.written, f), over: ($0.0.written, $0.1), now: now) }) ?? true { best = (file, f) }
             }
             if let w = waiting, let b = best, w > b.0.written { return nil }

@@ -5,7 +5,7 @@ import Foundation
 /// rule number. Empty means the file follows the spec.
 public extension PriorityKit {
     /// The SDK's own version. Raise the middle number for a new call, the last for a fix; the first only with a -v2 format.
-    static let version = "1.15.0"
+    static let version = "1.16.0"
 
     /// A feed ("<App> priorities.json"). Rules F1 to F7, F11, F12 and G2.
     static func conformance(feed data: Data) -> [String] {
@@ -204,8 +204,19 @@ public extension PriorityKit {
         if let c = top["count"], whole(c) != items.count { out.append("H1: count says \(whole(c).map(String.init) ?? "?") but \(items.count) tasks are listed") }
         out += conformance(moved: top)
         for m in (top["removed"] as? [[String: Any]] ?? []).map(bare) where m["nowIn"] != nil && ((m["nowIn"] as? String) ?? "").trimmingCharacters(in: .whitespaces).isEmpty { out.append("H14: \((m["id"] as? String) ?? "a removed entry") nowIn must be an app's name") }
+        var ids = Set<String>()
         for (n, i) in items.enumerated() {
             let id = (i["id"] as? String) ?? "", name = id.isEmpty ? "task \(n + 1)" : id
+            // SDK 1.16, break test 10: every part a reader would drop is named here. Planted fault: OFP_PLANT_CHECKERQUIET.
+            if ProcessInfo.processInfo.environment["OFP_PLANT_CHECKERQUIET"] == nil {
+                if !id.isEmpty, !ids.insert(id).inserted { out.append("H1: \(name) appears twice") }
+                for k in ["project", "why"] where i[k] != nil && !(i[k] is String) { out.append("H1: \(name) \(k) must be text") }
+                for k in ["folders", "tags"] where i[k] != nil && !(i[k] is [String]) { out.append("H1: \(name) \(k) must be a list of text") }
+                if i["tagged"] != nil, !isBool(i["tagged"]) { out.append("H1: \(name) tagged must be true or false") }
+                for k in ["added", "changed", "doneAt", "droppedAt"] where i[k] != nil && date(i[k]) == nil { out.append("G2: \(name) \(k) is not an ISO 8601 date") }
+                for k in ["floating", "doneWithSteps", "inOrder", "inbox", "repeatCatchUp"] where i[k] != nil && !isBool(i[k]) { out.append("G2: \(name) \(k) must be true or false") }
+                for k in ["reminders", "steps", "tagRefs", "files", "linkedFiles"] where i[k] != nil && !(i[k] is [Any]) { out.append("G2: \(name) \(k) must be a list") }
+            }
             if id.isEmpty || !(i["name"] is String) { out.append("H1: \(name) needs an id and a name") }
             for k in ["due", "start"] where i[k] != nil && date(i[k]) == nil { out.append("H7/G2: \(name) \(k) is not an ISO 8601 date") }
             if i["minutes"] != nil, whole(i["minutes"]) == nil { out.append("H7: \(name) minutes must be a whole number") }
@@ -236,12 +247,14 @@ public extension PriorityKit {
         if ((top["app"] as? String) ?? "").trimmingCharacters(in: .whitespaces).isEmpty { out.append("H2: no app name") }
         if let c = top["sentCount"], (whole(c) ?? -1) < 0 { out.append("H3: sentCount must be a whole number, 0 or more") }
         if top["keeps"] != nil, !(top["keeps"] is [String]) { out.append("H9: keeps must be a list of names") }
+        if top["saved"] != nil, !isBool(top["saved"]) { out.append("H11: saved must be true or false") }
         for k in ["taken", "sentBack", "refused"] where top[k] != nil {
             guard let list = top[k] as? [Any] else { out.append("H2: \(k) must be a list"); continue }
             var seen = Set<String>()
             for (n, e) in list.enumerated() {
                 let d = (e as? [String: Any]).map(bare), id = (e as? String) ?? (d?["id"] as? String) ?? ""
                 if id.isEmpty { out.append("H2: \(k) entry \(n + 1) has no id") } else if k == "taken", !seen.insert(id).inserted { out.append("H2: \(id) taken twice") }
+                if let d, k == "taken", d["done"] != nil, !isBool(d["done"]) { out.append("H2: \(id) done must be true or false") }
                 if let d, d["at"] != nil, date(d["at"]) == nil { out.append("H2/G2: \(id) at is not an ISO 8601 date") }
                 if let d, d["movedAt"] != nil, date(d["movedAt"]) == nil { out.append("H13/G2: \(id) movedAt is not an ISO 8601 date") }
                 if k != "taken", let d, ((d["why"] as? String) ?? "").trimmingCharacters(in: .whitespaces).isEmpty { out.append("H5: \(id) needs a reason") }
@@ -308,26 +321,22 @@ public extension PriorityKit {
         }
     }
     /// The file as bytes, checked first (C1, C2): throws KitError.invalid rather than write a bad list.
-    static func calendarRequests(app: String, items: [CalendarRequest]) throws -> Data {
+    static func calendarRequests(app: String, items: [CalendarRequest]) throws -> Data { try calendarFile(app: app, items: items, seq: nil, count: nil, removed: nil) }
+    /// Written in one go (SDK 1.16): read back through JSONSerialization to add C6's words, a title, place or note lost an unseen mark (U+FEFF) at its start.
+    private static func calendarFile(app: String, items: [CalendarRequest], seq: Int?, count: Int?, removed: [String]?) throws -> Data {
         struct Row: Encodable { var id: String, title: String, start: Date, end: Date, place: String?, link: String?, note: String? }
-        struct File: Encodable { var format: String, app: String, items: [Row] }
+        struct File: Encodable { var format: String, app: String, items: [Row], seq: Int?, count: Int?, removed: [String]? }
         let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; e.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try e.encode(File(format: calendarFormat, app: app, items: items.map {
-            Row(id: $0.id, title: $0.title, start: $0.start, end: $0.end, place: $0.place, link: $0.link?.absoluteString, note: $0.note) }))
+            Row(id: $0.id, title: $0.title, start: $0.start, end: $0.end, place: $0.place, link: $0.link?.absoluteString, note: $0.note) }, seq: seq, count: count, removed: removed))
         let p = conformance(calendar: data)
         guard p.isEmpty else { throw KitError.invalid(p) }
         return data
     }
     /// The file with C6's seq, count and removed (the ids taken back on purpose since the last list), checked first.
     static func calendarRequests(app: String, items: [CalendarRequest], removed: [String], seq: Int) throws -> Data {
-        guard var top = try JSONSerialization.jsonObject(with: calendarRequests(app: app, items: items)) as? [String: Any] else { throw KitError.invalid(["C1: not a JSON object"]) }
-        top["seq"] = seq; top["count"] = items.count
         var seen = Set(items.map(\.id)); let gone = removed.filter { seen.insert($0).inserted }
-        if !gone.isEmpty { top["removed"] = gone }
-        let data = try JSONSerialization.data(withJSONObject: top, options: [.prettyPrinted, .sortedKeys])
-        let p = conformance(calendar: data)
-        guard p.isEmpty else { throw KitError.invalid(p) }
-        return data
+        return try calendarFile(app: app, items: items, seq: seq, count: items.count, removed: gone.isEmpty ? nil : gone)
     }
     /// Writes "calendar-requests.json" into `folder` whole, in place, with the same limits as writeFeed (G4, G5).
     static func writeCalendarRequests(app: String, items: [CalendarRequest], to folder: URL, seconds: Double = 10) throws {
@@ -352,9 +361,9 @@ public extension PriorityKit {
                 // C5 (SDK 1.10.2): the file it replaces, when whole, is kept first as "calendar-requests.json.last-good", also in place
                 // (never a temp file renamed in: G5), so a write cut short still leaves a list to read.
                 if let old = try? Data(contentsOf: file), conformance(calendar: old).isEmpty, old != data {
-                    try? old.write(to: lastGood(file))   // a safety copy that fails never stops the new list (1.15.0)
+                    try? replace(lastGood(file), with: old)   // a safety copy that fails never stops the new list (1.15.0)
                 }
-                try data.write(to: file)
+                try replace(file, with: data)
             }
         }
         guard let result else { throw KitError.timedOut(folder.path) }
