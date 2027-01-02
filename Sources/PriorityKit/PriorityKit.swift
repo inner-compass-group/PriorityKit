@@ -158,7 +158,7 @@ public enum PriorityKit {
     /// What this copy of the SDK is, as the task manager writes it into done files.
     public static var thisSDK: LatestSDK { LatestSDK(version: version, tag: "sdk/PriorityKit/v" + version, notes: releaseNotes) }
     /// One line on what the newest version brings.
-    public static let releaseNotes = "1.18.0: TaskIntake knows one turn of a repeating task from the next. A task finished or dropped in your app is open again when its next turn is listed with the same id and later dates. INTAKE.md says how. Nothing an app must change."
+    public static let releaseNotes = "1.19.0: attached files and pictures in a note can come along with a moved task. Copy them with copyFiles and pass files to IntakeRound.run; INTAKE.md says how. Fixed: the receipt of TaskIntake no longer answers a press of Move when the files of the task are not proved. An app that does nothing keeps such tasks in the task manager."
     nonisolated(unsafe) static var latestSeen: LatestSDK?
     static func noteLatest(_ l: LatestSDK?) { guard let l else { return }; pingsLock.lock(); latestSeen = l; pingsLock.unlock() }
     /// True when `a` is an older version than `b` ("1.6.0" < "1.10.0").

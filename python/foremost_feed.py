@@ -15,7 +15,7 @@ is never dressed up as a good one). Standard library only, Python 3.8 or newer.
 """
 import hashlib, json, os, sys, time
 
-SDK_VERSION = "1.18.0"  # this kit's own version, the same as its tag sdk/PriorityKit/v1.18.0 (Tools/tag-python-check.sh); checked by Tools/python-helper-test.sh
+SDK_VERSION = "1.19.0"  # this kit's own version, the same as its tag sdk/PriorityKit/v1.19.0 (Tools/tag-python-check.sh); checked by Tools/python-helper-test.sh
 FORMAT = "priority-feed-v1"
 
 
@@ -41,6 +41,10 @@ def problems(feed):
             out.append(f"F3: item {iid} has no priority 1 to 5")
         if isinstance(i, dict) and i.get("group") is not None and i["group"] not in ("A", "B", "C", "1", "2", "3", "AA", "BB", "CC"):
             out.append(f"F5: item {iid} group must be text, A, B, C, 1, 2, 3, AA, BB or CC")
+    # F16: this helper writes protocol 1. A list that says another number was made for another protocol and is never stamped as 1.
+    pv = feed.get("protocolVersion")
+    if pv is not None and "OFP_PLANT_WIRE_ANYPROTOCOL" not in os.environ and (isinstance(pv, bool) or pv != 1):
+        out.append("F16: protocolVersion must be 1")
     return out
 
 
@@ -56,7 +60,10 @@ def stamped(feed, by=None, previous_seq=0, now=None):
     f["seq"] = max(int(previous_seq or 0) + 1, int(now if now is not None else time.time()))
     f["count"] = len(ids)
     f["checksum"] = hashlib.sha256("\n".join(ids).encode()).hexdigest()
-    f["protocolVersion"] = 1
+    # Never a lower protocol number over a higher one: a list made for a later protocol keeps its number, and `problems` refuses it.
+    pv = f.get("protocolVersion")
+    later = isinstance(pv, (int, float)) and not isinstance(pv, bool) and pv > 1 and "OFP_PLANT_WIRE_ANYPROTOCOL" not in os.environ
+    f["protocolVersion"] = pv if later else 1
     caps = set(f.get("capabilities") or []) | {"feed"}
     if "readDoneAt" in f or "doneSeen" in f:
         caps.add("done")

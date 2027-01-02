@@ -5,7 +5,7 @@ import Foundation
 /// rule number. Empty means the file follows the spec.
 public extension PriorityKit {
     /// The SDK's own version. Raise the middle number for a new call, the last for a fix; the first only with a -v2 format.
-    static let version = "1.18.0"
+    static let version = "1.19.0"
 
     /// A feed ("<App> priorities.json"). Rules F1 to F7, F11, F12 and G2.
     static func conformance(feed data: Data) -> [String] {
@@ -249,6 +249,7 @@ public extension PriorityKit {
         if let c = top["sentCount"], (whole(c) ?? -1) < 0 { out.append("H3: sentCount must be a whole number, 0 or more") }
         if top["keeps"] != nil, !(top["keeps"] is [String]) { out.append("H9: keeps must be a list of names") }
         if top["saved"] != nil, !isBool(top["saved"]) { out.append("H11: saved must be true or false") }
+        if top["takesFiles"] != nil, !isBool(top["takesFiles"]) { out.append("H34: takesFiles must be true or false") }
         for k in ["taken", "sentBack", "refused"] where top[k] != nil {
             guard let list = top[k] as? [Any] else { out.append("H2: \(k) must be a list"); continue }
             var seen = Set<String>()

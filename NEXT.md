@@ -2,6 +2,19 @@
 
 One SDK release a week, on Monday, holds everything below. A fix for something broken ships at once. Apps take it with their next normal release, never a release just for the SDK. Every change here must keep the Backward compatibility rules in README.md.
 
+## 1.19.0
+
+Attached files, and pictures inside a note, can come along with a moved task (H30 to H32, H34, H35). Every new word is optional, every call written for 1.18 builds as it is, and an app that does nothing keeps such tasks in the task manager. Four calls took a new parameter with a default (`FileRef.init`, `Release.init`, `writeTaken`, `IntakeRound.run`): code that holds one of them as a function value names the new parameter.
+- Fixed: the receipt of `TaskIntake` answered the press of Move of a task whose files were not proved. It wrote over what `Taken(item)` says. Now the press is left out and `unread` names `files`.
+- New: `leaveFile`, `filesToCopy`, `copyFiles`, `checkFiles`, `FilesChecked`, `FileStop`, `Taken(item, files:)` and `filesNotProven`. Nothing is copied when a list is read or in a round.
+- New: `files` in `IntakeRound.run` gives the proof for a task. `"takesFiles": true` in the receipt tells a sender, before Move is offered, that the app takes files; `takesFiles(receipt:)` reads it.
+- New: `noteAt` in an entry of `files`, and `noteWithFiles` to draw the note with its pictures.
+- `TaskIntakeChecks` checks files on the app's own store. An app that copies the source files needs the new `HandedFiles.swift`.
+- A sender must not clear a task with files on the press alone: 1.17 and 1.18 answer it without naming the files (Samples/receipt-1.18-files.json).
+- Not in it: files on a task inside a task. Such a task stays whole in the task manager.
+- The only copy goes when the device that pressed takes that very press back, and on nothing else. It stays when its press is not known and when the user changed it in the app.
+- Known, for 1.19.1: after such a take-back, a device that still holds an older list naming the move can mark the task "only copy" again while it is open in the task manager (a copy that stays too long, never a lost one). Picture places are not moved when the user changes the note (INTAKE.md says how to draw it then). `copyFiles` trusts its own temporary copies and `leaveFile` its own checksum names: another program writing to those very files at that moment is not seen.
+
 ## 1.18.0
 
 A fix in `TaskIntake`. The hand-off list and the receipt are the same as before, and no public name was removed or changed.

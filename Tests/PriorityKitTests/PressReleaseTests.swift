@@ -12,8 +12,8 @@ import Testing
     func at(_ hours: Double) -> Date { ISO8601DateFormatter().date(from: iso(hours))! }
     let plain = #"{"id":"a","name":"A"}"#
     func whole(_ press: Double) -> String { #"{"id":"a","name":"A","note":"made up","movedAt":"\#(iso(press))"}"# }
-    func mark(_ hours: Double, tookBack: Double? = nil) -> String {
-        #","removed":[{"id":"a","at":"\#(iso(hours))","why":"wrong app"\#(tookBack.map { #","tookBack":"\#(iso($0))""# } ?? "")}]"#
+    func mark(_ hours: Double, tookBack: Double? = nil, nowIn: String? = nil) -> String {
+        #","removed":[{"id":"a","at":"\#(iso(hours))","why":"wrong app"\#(tookBack.map { #","tookBack":"\#(iso($0))""# } ?? "")\#(nowIn.map { #","nowIn":"\#($0)""# } ?? "")}]"#
     }
     let newKit = #","kit":"1.16.0""#
     /// What a read finds when each device's list is: (device, written, items, the rest).
@@ -93,5 +93,62 @@ import Testing
     @Test func aTitleCopyStillGoesOnAnyMark() throws {
         let silent = try read([("Mac A", -11, plain, ""), ("Mac B", -5, "", mark(-5))])
         #expect(silent.drops("a", movedAt: nil, pressedOn: nil) && !silent.drops("b", movedAt: nil, pressedOn: nil))
+    }
+    /// SDK 1.19, owed to the task manager build 440: Move, the task is cleared, then Undo (or Put Back). The task is open in the task manager
+    /// again, so the app's copy must go, or it is in two places. The device that pressed says so with a mark that names the press.
+    /// Plants: OFP_PLANT_OLDRELEASE, ANYRELEASE, ANYDEVICE, MOVEDGOES, HELDGOES.
+    func moved(_ hours: Double) -> String { #","moved":[{"id":"a","at":"\#(iso(hours))"}]"# }
+    @Test func H15_aTakeBackOfThisVeryPressWinsOverAnOlderMove() throws {
+        let press = at(-10)
+        // Mac A pressed, cleared (its list named the task moved), and then took the press back. Its newest list no longer names the move.
+        let undone = try read([("Mac A", -4, plain, newKit + mark(-4.5, tookBack: -10))])
+        #expect(undone.drops("a", movedAt: press, pressedOn: "Mac A", sawMoved: true), "the copy saw `moved`, and the device that pressed took that press back")
+        #expect(undone.drops("a", movedAt: press, pressedOn: nil, sawMoved: true), "who pressed is not known: the mark names the press")
+        #expect(undone.releasedAt("a", movedAt: press, pressedOn: "Mac A") == at(-4.5))
+        // Mac B's older list still names the task moved: older than the mark, so it says nothing new.
+        let stale = try read([("Mac A", -4, plain, newKit + mark(-4.5, tookBack: -10)), ("Mac B", -6, "", newKit + moved(-8))])
+        #expect(stale.moved.map(\.id) == ["a"] && stale.movedSaid == ["a": at(-6)] && !stale.removed.contains("a"), "the reader still holds the mark out of `removed`")
+        #expect(stale.drops("a", movedAt: press, pressedOn: "Mac A") && stale.drops("a", movedAt: press, pressedOn: "Mac A", sawMoved: true))
+        #expect(!stale.drops("a", movedAt: press), "the older call never takes a task a list names moved")
+    }
+    @Test func H15_aTakeBackDoesNotWinOverALaterMoveOrAnotherPress() throws {
+        let press = at(-10)
+        // A list written after the mark names the task moved: that may be a later clear, and this may be the only copy.
+        let later = try read([("Mac A", -4, plain, newKit + mark(-4.5, tookBack: -10)), ("Mac B", -3, "", newKit + moved(-8))])
+        #expect(!later.drops("a", movedAt: press, pressedOn: "Mac A", sawMoved: true) && later.releasedAt("a", movedAt: press, pressedOn: "Mac A") == nil)
+        // The move itself is dated after the mark, in a list that gives no time of its own to go by.
+        var built = try read([("Mac A", -4, plain, newKit + mark(-4.5, tookBack: -10))])
+        built.moved = [.init(id: "a", at: at(-4))]
+        #expect(!built.drops("a", movedAt: press, pressedOn: "Mac A"))
+        // It took back another press, not the one this copy holds.
+        let other = try read([("Mac A", -4, plain, newKit + mark(-4.5, tookBack: -9))])
+        #expect(!other.drops("a", movedAt: press, pressedOn: "Mac A", sawMoved: true))
+        // Another device names the press: only the one that pressed can release it.
+        let wrongMac = try read([("Mac A", -4, plain, newKit), ("Mac B", -4.5, "", newKit + mark(-4.5, tookBack: -10))])
+        #expect(!wrongMac.drops("a", movedAt: press, pressedOn: "Mac A", sawMoved: true))
+        // A list still sends the task whole: it speaks for it.
+        let held = try read([("Mac A", -4, plain, newKit + mark(-4.5, tookBack: -10)), ("Mac B", -6, whole(-10), newKit)])
+        #expect(!held.drops("a", movedAt: press, pressedOn: "Mac A", sawMoved: true))
+        // An older sender, or a plain Wrong App mark: no `tookBack`, so a task once named moved stays, as before.
+        let plainMark = try read([("Mac A", -4, plain, mark(-4.5))])
+        #expect(plainMark.drops("a", movedAt: press, pressedOn: "Mac A") && !plainMark.drops("a", movedAt: press, pressedOn: "Mac A", sawMoved: true))
+        let newPlain = try read([("Mac A", -4, plain, newKit + mark(-4.5))])
+        #expect(!newPlain.drops("a", movedAt: press, pressedOn: "Mac A", sawMoved: true))
+    }
+    /// Move seeds 61 and 299: Move and a clear on one device; before the other has heard, the task
+    /// is filed there for another app. It ends open in the task manager and held by both apps. The device that pressed sees it open again
+    /// and names the press it took back, on the mark that says where the task is now. Plant: OFP_PLANT_REFILEUNSAID.
+    @Test func H15_filedForAnotherApp_thePressTakenBackLetsTheFirstAppsCopyGo() throws {
+        let press = at(-10)
+        let filed = try read([("Mac A", -4, "", newKit + mark(-4.5, tookBack: -10, nowIn: "Other App")), ("Mac B", -6, "", newKit + moved(-8))])
+        #expect(filed.released("a", movedAt: press, pressedOn: "Mac A") == .init(device: "Mac A", at: at(-4.5), tookBack: press, nowIn: "Other App"))
+        #expect(filed.drops("a", movedAt: press, pressedOn: "Mac A", sawMoved: true), "the device that pressed took the press back: the copy goes, and the other app has the task")
+        #expect(!filed.drops("a", movedAt: press), "the older call is as it was: a task filed elsewhere never goes by it")
+        // Filed for another app with no press named: worked out, not pressed, so it never takes a moved task (H14).
+        let worked = try read([("Mac A", -4, "", newKit + mark(-4.5, nowIn: "Other App")), ("Mac B", -6, "", newKit + moved(-8))])
+        #expect(worked.releases["a"] == nil && !worked.drops("a", movedAt: press, pressedOn: "Mac A", sawMoved: true))
+        // The other device names the press: it did not press it.
+        let far = try read([("Mac A", -4, "", newKit), ("Mac B", -4.5, "", newKit + mark(-4.5, tookBack: -10, nowIn: "Other App"))])
+        #expect(!far.drops("a", movedAt: press, pressedOn: "Mac A", sawMoved: true))
     }
 }

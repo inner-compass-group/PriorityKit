@@ -60,18 +60,39 @@ public extension PriorityKit.HandOffItem {
     }
     struct FileRef: Codable, Equatable, Sendable {
         public var name: String?, kind: String?, bytes: Int?
+        /// H30: 64 lowercase hex digits, there when the sender left a copy for your app.
+        public var sha256: String?
+        /// H35: where this picture stands in the note, counted in Unicode scalars from its start. One picture can stand in more than one place. Only
+        /// the whole numbers of the list; anything else in it stays in `extra` as it came. `HandOffItem.noteWithFiles` puts them in their places.
+        public var noteAt: [Int]?
         public var extra: [String: PriorityKit.JSONValue] = [:]
-        enum CodingKeys: String, CodingKey, CaseIterable { case name, kind, bytes }
-        public init(name: String?, kind: String? = nil, bytes: Int? = nil) { self.name = name; self.kind = kind; self.bytes = bytes }
+        enum CodingKeys: String, CodingKey, CaseIterable { case name, kind, bytes, sha256, noteAt }
+        public init(name: String?, kind: String? = nil, bytes: Int? = nil, sha256: String? = nil) { self.name = name; self.kind = kind; self.bytes = bytes; self.sha256 = sha256 }
+        public init(name: String?, kind: String? = nil, bytes: Int? = nil, sha256: String? = nil, noteAt: [Int]?) { self.init(name: name, kind: kind, bytes: bytes, sha256: sha256); self.noteAt = noteAt }
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             name = try c.decodeIfPresent(String.self, forKey: .name); kind = try c.decodeIfPresent(String.self, forKey: .kind); bytes = try c.decodeIfPresent(Int.self, forKey: .bytes)
-            extra = try PriorityKit.others(than: CodingKeys.allCases.map(\.rawValue), in: decoder)
+            // H23: anything but a real checksum stays where a word that can't be read stays, and proves nothing.
+            let sum = try c.decodeIfPresent(PriorityKit.JSONValue.self, forKey: .sha256)
+            if case .text(let s)? = sum, PriorityKit.isChecksum(s) { sha256 = s }
+            // H35: a place that is not a whole number never costs the file, or the other places. The word is then kept as it came too.
+            let places = try c.decodeIfPresent(PriorityKit.JSONValue.self, forKey: .noteAt), read = places.map(Self.places); noteAt = read?.at
+            let asCame = [sum != nil && sha256 == nil ? "sha256" : nil, read?.all == false ? "noteAt" : nil]
+            extra = try PriorityKit.others(than: CodingKeys.allCases.map(\.rawValue).filter { !asCame.contains($0) }, in: decoder)
         }
         public func encode(to encoder: Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
-            try c.encodeIfPresent(name, forKey: .name); try c.encodeIfPresent(kind, forKey: .kind); try c.encodeIfPresent(bytes, forKey: .bytes)
-            try PriorityKit.write(extra, to: encoder)
+            try c.encodeIfPresent(name, forKey: .name); try c.encodeIfPresent(kind, forKey: .kind); try c.encodeIfPresent(bytes, forKey: .bytes); try c.encodeIfPresent(sha256, forKey: .sha256)
+            // Planted fault: OFP_PLANT_PLACELOST.
+            let raw = extra["noteAt"], asCame = raw.map { Self.places($0).at == noteAt } ?? false, lost = ProcessInfo.processInfo.environment["OFP_PLANT_PLACELOST"] != nil
+            if !asCame, !lost { try c.encodeIfPresent(noteAt, forKey: .noteAt) }
+            try PriorityKit.write(extra.filter { ($0.key != "sha256" || sha256 == nil) && ($0.key != "noteAt" || asCame && !lost) }, to: encoder)
+        }
+        /// The whole numbers in the word, in the order they came, and whether that is all of it. nil: it is no list.
+        private static func places(_ v: PriorityKit.JSONValue) -> (at: [Int]?, all: Bool) {
+            guard case .list(let a) = v else { return (nil, false) }
+            let whole = a.compactMap { if case .int(let n) = $0 { n } else { nil } }
+            return (whole.isEmpty && !a.isEmpty ? nil : whole, whole.count == a.count)
         }
     }
 
@@ -139,7 +160,8 @@ public extension PriorityKit.HandOffItem {
              repeatCatchUp == true ? "missed ones are skipped" : nil].compactMap { $0 }.joined(separator: ", ")
         }
         let tagText = tagRefs.map { $0.map { (($0.path ?? []) + [$0.name]).joined(separator: " : ") } } ?? tags
-        let fileText = files.map { $0.map { $0.name ?? "A file with no name" }.joined(separator: ", ") } ?? (attachment == true ? "There is one, in OmniFocus" : nil)
+        let length = note?.unicodeScalars.count ?? 0
+        let fileText = files.map { $0.map { f in (f.name ?? "A file with no name") + (f.noteAt?.contains { (0...length).contains($0) } == true && length > 0 ? " (in the note)" : "") }.joined(separator: ", ") } ?? (attachment == true ? "There is one, in OmniFocus" : nil)
         var rows = [
             say("name", "Title", name),
             say("project", "Project", (folders + [project]).filter { !$0.isEmpty }.joined(separator: " : ")),

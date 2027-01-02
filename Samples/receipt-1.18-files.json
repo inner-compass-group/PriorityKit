@@ -1,0 +1,43 @@
+{
+  "app" : "S",
+  "format" : "omnifocus-taken-v2",
+  "keeps" : [
+    "added",
+    "changed",
+    "doneWithSteps",
+    "due",
+    "flagged",
+    "floating",
+    "folders",
+    "inbox",
+    "linkedFiles",
+    "links",
+    "minutes",
+    "note",
+    "planned",
+    "priority",
+    "project",
+    "reminders",
+    "repeatHow",
+    "repeats",
+    "start",
+    "steps",
+    "tags"
+  ],
+  "refused" : [
+
+  ],
+  "saved" : true,
+  "sentBack" : [
+
+  ],
+  "sentCount" : 1,
+  "taken" : [
+    {
+      "at" : "2026-12-30T17:00:10Z",
+      "done" : false,
+      "id" : "made-up-1",
+      "movedAt" : "2026-12-30T16:59:00Z"
+    }
+  ]
+}

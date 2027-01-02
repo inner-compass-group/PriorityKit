@@ -18,7 +18,7 @@ public extension PriorityKit {
         public var note: String?, links: [String]?, omnifocus: String?
         /// H8: his flag, and 1 (first) to 5. `priorityFrom` says "title" (the {1} to {5} he typed) or "ranking".
         public var flagged: Bool?, priority: Int?, priorityFrom: String?
-        /// H8: OmniFocus's repeat rule, as an iCalendar rule ("FREQ=WEEKLY"). `attachment`: a picture or file is in OmniFocus and can't come along.
+        /// H8: OmniFocus's repeat rule, as an iCalendar rule ("FREQ=WEEKLY"). `attachment`: a picture or file is in OmniFocus; it comes along only as H30 to H32 say.
         public var repeats: String?, attachment: Bool?
         /// H19 (SDK 1.16): how the repeat in `repeats` runs, as OmniFocus 4.7 keeps it. Each is nil when the task does not repeat or the
         /// sender did not say. `repeatFrom`: the next one is counted from the dates on the task (`dates`) or from the day it was finished
@@ -119,7 +119,7 @@ public extension PriorityKit {
         public var availability: String?
         /// H25: the repeat as OmniFocus says it, word for word. To show; `repeatFrom`, `repeatAnchor` and `repeatCatchUp` are what to run.
         public var repeatSource: [String: JSONValue]?
-        /// H25: files in the task, by name and kind only. The task stays in OmniFocus while it has one (`attachment`). `linkedFiles`: addresses of files on his disk.
+        /// H25: files in the task, by name and kind. The task stays in OmniFocus until each was copied and checked (H30 to H32). `linkedFiles`: addresses of files on his disk.
         public var files: [FileRef]?, linkedFiles: [String]?
         /// H23 (SDK 1.16): every word of this item that is not in a property above, as it stood in the file: a word this kit does not know
         /// yet, and the raw value of a word it could not read. Written back as it came, so a copy you save loses nothing and a newer kit
@@ -276,7 +276,7 @@ public extension PriorityKit {
         /// H10 (SDK 1.15): ids that left OmniFocus because the user moved them to your app. Your copy is now the only one: keep it, and put it in
         /// your feed once it is no longer in `items`. An id that leaves `items` and is not named here was finished or withdrawn.
         public var moved: [Moved] = []
-        public struct Moved: Codable, Equatable, Sendable { public var id: String, at: Date }
+        public struct Moved: Codable, Equatable, Sendable { public var id: String, at: Date; public init(id: String, at: Date) { self.id = id; self.at = at } }
         /// H15 (SDK 1.16): the device whose list holds the press of Move that each item here carries (`movedAt`), matched by the press's time, since
         /// two devices can each press the same task. It is the folder the list was read in. Save it with your copy, beside `movedAt`.
         public var pressedOn: [String: String] = [:]
@@ -287,12 +287,16 @@ public extension PriorityKit {
         public var presses: [String: [String: Date]] = [:]
         /// H15: when each device's list in hand was written (the newest of its copies), and the devices whose the task manager writes `tookBack`.
         public var listWritten: [String: Date] = [:], saysTookBack: Set<String> = []
+        /// SDK 1.19: for each task a list in hand names in `moved`, when the newest such list was written. A take-back older than it proves nothing.
+        public var movedSaid: [String: Date] = [:]
         /// H15: one Wrong App mark in hand: the device whose list holds it, when, and the press it takes back (`tookBack`), if it says.
         public struct Release: Equatable, Sendable {
             public var device: String?
             public var at: Date
             public var tookBack: Date?
-            public init(device: String?, at: Date, tookBack: Date?) { self.device = device; self.at = at; self.tookBack = tookBack }
+            /// SDK 1.19: the app that has the task now, when the mark says so (H14). Such a mark is kept here only when it names a press.
+            public var nowIn: String?
+            public init(device: String?, at: Date, tookBack: Date?, nowIn: String? = nil) { self.device = device; self.at = at; self.tookBack = tookBack; self.nowIn = nowIn }
         }
         public var releases: [String: [Release]] = [:]
         /// The lists name a moved task for 60 days (H10). Up to 50 days from the press a list without it means taken back; after that, nothing.
@@ -305,12 +309,21 @@ public extension PriorityKit {
         /// 2. for a device older than 1.16, which writes no `tookBack`: when its own list is in hand, written after the press and at or after the
         ///    mark, within 50 days of the press, and no list holds the press or the move. Then it took the task back and OmniFocus has it.
         /// Device not known, its list not here, a list still holding a press, or a task once named `moved`: it stays, and the next read asks again.
-        /// Planted faults: OFP_PLANT_MOVEDGOES, HELDGOES, ANYRELEASE, ANYDEVICE, SILENTGOES, NEWSENDEROLDRULE, OLDLISTSPEAKS, LISTSREMEMBER.
+        /// SDK 1.19: a task once named `moved` was cleared, and then the user took that back (Undo, Put Back): the task is open in the task
+        /// manager again. So a mark that names this very press (rule 1) also takes a copy that saw `moved`, when the mark is newer than every
+        /// list in hand that still names the task moved. A list that names it moved at or after the mark may be a later clear: the copy stays.
+        /// A mark with no `tookBack` never takes such a copy, as before. See `releasedAt`.
+        /// Planted faults: OFP_PLANT_MOVEDGOES, HELDGOES, ANYRELEASE, ANYDEVICE, SILENTGOES, NEWSENDEROLDRULE, OLDLISTSPEAKS, LISTSREMEMBER, OLDRELEASE, REFILEUNSAID.
         public func drops(_ id: String, movedAt: Date?, pressedOn device: String?, sawMoved: Bool = false) -> Bool {
+            let env = ProcessInfo.processInfo.environment
+            if let movedAt, sawMoved || moved.contains(where: { $0.id == id }) {
+                // The reader holds a mark for a moved task out of `removed` (H4), so this is asked of the marks themselves.
+                if env["OFP_PLANT_MOVEDGOES"] != nil { return drops(id, movedAt: movedAt) }
+                if presses[id] != nil, env["OFP_PLANT_HELDGOES"] == nil { return false }
+                return releasedAt(id, movedAt: movedAt, pressedOn: device) != nil
+            }
             guard drops(id, movedAt: movedAt) else { return false }
             guard let movedAt else { return true }
-            let env = ProcessInfo.processInfo.environment
-            if sawMoved || moved.contains(where: { $0.id == id }), env["OFP_PLANT_MOVEDGOES"] == nil { return false }
             if presses[id] != nil, env["OFP_PLANT_HELDGOES"] == nil { return false }
             func same(_ t: Date) -> Bool { abs(t.timeIntervalSince(movedAt)) < 1 || env["OFP_PLANT_ANYRELEASE"] != nil }
             if (releases[id] ?? []).contains(where: { m in (m.tookBack.map(same) ?? false) && (device == nil || m.device == device || env["OFP_PLANT_ANYDEVICE"] != nil) }) { return true }
@@ -319,6 +332,20 @@ public extension PriorityKit {
             let mark = removedAt[id] ?? .distantFuture
             guard wrote > movedAt, wrote >= mark || env["OFP_PLANT_OLDLISTSPEAKS"] != nil else { return false }
             return wrote.timeIntervalSince(movedAt) < Self.listsForget || env["OFP_PLANT_LISTSREMEMBER"] != nil
+        }
+        /// SDK 1.19 (H15): when the device that pressed took this very press back, for a task some list named `moved`; nil when it did not, or
+        /// when a list in hand names the task moved at or after that mark. `device`: the `pressedOn` saved with the copy; not known, any
+        /// device's mark for this press counts, as in rule 1. Whole seconds, as the files are.
+        public func releasedAt(_ id: String, movedAt: Date, pressedOn device: String?) -> Date? { released(id, movedAt: movedAt, pressedOn: device)?.at }
+        /// The mark behind `releasedAt`: the newest one, with the app that has the task now when it was filed for another (`nowIn`).
+        public func released(_ id: String, movedAt: Date, pressedOn device: String?) -> Release? {
+            let env = ProcessInfo.processInfo.environment
+            func same(_ t: Date) -> Bool { abs(t.timeIntervalSince(movedAt)) < 1 || env["OFP_PLANT_ANYRELEASE"] != nil }
+            let marks = (releases[id] ?? []).filter { m in (m.tookBack.map(same) ?? false) && m.at >= movedAt && (device == nil || m.device == device || env["OFP_PLANT_ANYDEVICE"] != nil) }
+            guard let newest = marks.max(by: { ($0.at, $0.nowIn ?? "") < ($1.at, $1.nowIn ?? "") }) else { return nil }
+            let named = ([movedSaid[id]] + moved.filter { $0.id == id }.map { Optional($0.at) }).compactMap { $0 }.max()
+            if let named, named >= newest.at, env["OFP_PLANT_OLDRELEASE"] == nil { return nil }
+            return newest
         }
     }
     /// One task your app took (H2).
@@ -338,6 +365,8 @@ public extension PriorityKit {
         /// SDK 1.16 (H20): the id of every step you saved with this task, at any depth. `Taken(item)` names every step of the item you
         /// pass, so pass the item you saved. the task manager clears a task only when each step it sent is named here.
         public var steps: [String] = []
+        /// SDK 1.19 (H32): the attached files that were checked in your folder.
+        public internal(set) var files: [CheckedFile] = []
         public init(id: String, at: Date, done: Bool = false) { self.id = id; self.at = at; self.done = done }
         /// SDK 1.15: with the item's own address (H12) and the press it answers (H13). The first form is kept as it was, so 1.14 code compiles unchanged.
         public init(id: String, at: Date, done: Bool = false, link: URL?, movedAt: Date? = nil) { self.id = id; self.at = at; self.done = done; self.link = link; self.movedAt = movedAt }
@@ -350,6 +379,14 @@ public extension PriorityKit {
                       movedAt: item.unread.isEmpty || env["OFP_PLANT_HALFWHOLE"] != nil ? item.movedAt : nil)
             unread = item.unread
             if env["OFP_PLANT_NOSTEPIDS"] == nil { steps = item.allStepIds }
+            // H32: it has files, or a task inside it has, and nothing proves they are here: the task is not whole yet. Planted fault: OFP_PLANT_FILESUNPROVEN.
+            if item.files?.isEmpty == false || item.stepWithFiles != nil, env["OFP_PLANT_FILESUNPROVEN"] == nil { movedAt = nil; unread = Set(unread + ["files"]).sorted() }
+        }
+        /// SDK 1.19 (H32): with the proof from `copyFiles` or `checkFiles`. Proof of another task, press or set of files counts for nothing.
+        public init(_ item: HandOffItem, files proof: FilesChecked, at: Date = .now, done: Bool = false, link: URL? = nil) {
+            self.init(item, at: at, done: done, link: link)
+            guard proof.proves(item) || ProcessInfo.processInfo.environment["OFP_PLANT_ANYPROOF"] != nil else { return }
+            files = proof.files; unread = item.unread; movedAt = item.unread.isEmpty ? item.movedAt : nil
         }
     }
     /// One task your app gives back or refuses, with why (H5).
@@ -401,6 +438,7 @@ public extension PriorityKit {
             }
             // From every device's list, not only the newest: one that never heard of the move may have written last (H10). Planted fault: OFP_PLANT_MOVEDNEWEST.
             var moved: [String: Date] = [:]
+            var movedSaid: [String: Date] = [:]
             // The same for Wrong App (H4): each device keeps its own marks, so a newer list from another still offers the task (Device2 for Sample App,
             // Dec 28 2026). 30 days, so a retired device's old list doesn't hold a mark for good. Planted faults: OFP_PLANT_REMOVEDNEWEST, OFP_PLANT_REMOVEDFOREVER.
             var wrong: [String: Date] = [:]
@@ -443,11 +481,17 @@ public extension PriorityKit {
                 }
                 // A move with an odd time still names your only copy: the list's own time stands in.
                 for m in file.moved ?? [] { let at = m.at ?? file.written; moved[m.id] = max(moved[m.id] ?? .distantPast, at) }
+                for m in file.moved ?? [] { movedSaid[m.id] = max(movedSaid[m.id] ?? file.written, file.written) }
                 // A mark from a clock more than an hour ahead is not believed (G9).
                 for r in file.marks {
                     let at = r.at ?? file.written
                     guard at < now.addingTimeInterval(PriorityKit.clockSlack), forever || now.timeIntervalSince(at) < 30 * 86_400 else { continue }
-                    if let to = r.nowIn { if at > refiled[r.id]?.at ?? .distantPast { refiled[r.id] = (at, to) } } else {
+                    if let to = r.nowIn {
+                        if at > refiled[r.id]?.at ?? .distantPast { refiled[r.id] = (at, to) }
+                        // SDK 1.19: filed for another app, and this device names the press it took back (the task is open there again): a
+                        // release like any other. Without a press named it stays what H14 says, worked out and never a release.
+                        if r.tookBack != nil, env["OFP_PLANT_REFILEUNSAID"] == nil { releases[r.id, default: []].append(.init(device: device, at: at, tookBack: r.tookBack, nowIn: to)) }
+                    } else {
                         wrong[r.id] = max(wrong[r.id] ?? .distantPast, at)
                         releases[r.id, default: []].append(.init(device: device, at: at, tookBack: r.tookBack))
                     }
@@ -501,6 +545,7 @@ public extension PriorityKit {
                                    pressedOn: on, presses: presses, listWritten: listWritten, saysTookBack: saysTookBack, releases: releases)
                 if env["OFP_PLANT_PARTIALUNSAID"] == nil { out1.partial = $0.0.partial?.yes ?? false }
                 out1.source = $0.0.source ?? [:]
+                out1.movedSaid = movedSaid
                 return out1
             }
             return (list, held, !files.isEmpty)
@@ -538,11 +583,12 @@ public extension PriorityKit {
     /// `at` in `taken` is written in whole seconds, rounded up, so it is never older than the `movedAt` it answers (H10). An id both taken and given back,
     /// or refused, is written only as given back: you don't hold it. Planted faults: OFP_PLANT_ATCUT, OFP_PLANT_TAKENANDBACK.
     /// undecided, notHeld (H33): how many tasks of the list are not in `taken` because the user has not decided, or your own file does not hold them now.
+    /// takesFiles (H34): true only when your app copies attached files and proves them (`copyFiles`, `Taken(item, files:)`).
     static func writeTaken(app: String, taken: [Taken], givenBack: [GivenBack] = [], refused: [GivenBack] = [], sentCount: Int?, keeps: [HandOffField]? = nil, saved: Bool = false,
-                           undecided: Int? = nil, notHeld: Int? = nil, to folder: URL, seconds: Double = 10) throws {
-        struct Entry: Encodable { var id: String; var at: Date; var done: Bool; var link: String?; var movedAt: Date?; var unread: [String]?; var steps: [String]? }
+                           undecided: Int? = nil, notHeld: Int? = nil, takesFiles: Bool = false, to folder: URL, seconds: Double = 10) throws {
+        struct Entry: Encodable { var id: String; var at: Date; var done: Bool; var link: String?; var movedAt: Date?; var unread: [String]?; var steps: [String]?; var files: [CheckedFile]? }
         struct Back: Encodable { var id: String; var at: Date; var why: String }
-        struct File: Encodable { var format: String; var app: String; var taken: [Entry]; var sentCount: Int?; var sentBack: [Back]; var refused: [Back]; var keeps: [String]?; var saved: Bool?; var undecided: Int?; var notHeld: Int? }
+        struct File: Encodable { var format: String; var app: String; var taken: [Entry]; var sentCount: Int?; var sentBack: [Back]; var refused: [Back]; var keeps: [String]?; var saved: Bool?; var undecided: Int?; var notHeld: Int?; var takesFiles: Bool? }
         try safeName(app)
         // H6: ten apps wrote this beside their feed, in <shared folder>/, where the task manager never reads it and
         // every app's receipt overwrote the others'. the task manager reads it only in <shared folder>/<App>/, so any other folder is refused.
@@ -568,10 +614,10 @@ public extension PriorityKit {
         let data = try e.encode(File(format: takenFormat, app: app, taken: taken.filter { !back.contains($0.id) }.map { Entry(id: $0.id, at: up($0.at), done: $0.done, link: $0.link.flatMap(own),
                                          // H13: the press this copy answers, as it was read. Planted fault: OFP_PLANT_NOPRESS.
                                          movedAt: env["OFP_PLANT_NOPRESS"] == nil ? $0.movedAt.map { Date(timeIntervalSince1970: $0.timeIntervalSince1970.rounded()) } : nil,
-                                         unread: $0.unread.isEmpty ? nil : $0.unread, steps: $0.steps.isEmpty ? nil : $0.steps) }, sentCount: sentCount,
+                                         unread: $0.unread.isEmpty ? nil : $0.unread, steps: $0.steps.isEmpty ? nil : $0.steps, files: $0.files.isEmpty ? nil : $0.files) }, sentCount: sentCount,
                                      sentBack: givenBack.map { Back(id: $0.id, at: $0.at, why: $0.why) }, refused: refused.map { Back(id: $0.id, at: $0.at, why: $0.why) },
                                      keeps: keeps.map { Set($0).map(\.rawValue).sorted() },
-                                     saved: saved && ProcessInfo.processInfo.environment["OFP_PLANT_NOSAVED"] == nil ? true : nil, undecided: undecided, notHeld: notHeld))
+                                     saved: saved && ProcessInfo.processInfo.environment["OFP_PLANT_NOSAVED"] == nil ? true : nil, undecided: undecided, notHeld: notHeld, takesFiles: takesFiles ? true : nil))
         let file = folder.appendingPathComponent("omnifocus-taken.json")
         let result: Result<Void, Error>? = limited(seconds, on: queue(for: file)) {
             Result {

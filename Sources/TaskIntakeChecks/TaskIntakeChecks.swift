@@ -77,6 +77,7 @@ public enum TaskIntakeChecks {
         }
         part("Whole round") { try wholeRound(makeEmpty(), reopen, say) }
         part("Next turn") { try nextTurn(makeEmpty, reopen, say) }
+        part("Files") { try files(makeEmpty, reopen, say) }
         return out
     }
 
@@ -97,7 +98,7 @@ public enum TaskIntakeChecks {
         func taken(_ id: String) -> PriorityKit.Taken? { receipt?.taken.first { $0.id == id } }
 
         // Take, and make the app's own items.
-        let a = MadeUp.title("a"), b = MadeUp.title("b"), d = MadeUp.title("d"), e = MadeUp.title("e"), c = MadeUp.whole("c", pressed: world.time(5))
+        let a = MadeUp.title("a"), b = MadeUp.title("b"), d = MadeUp.title("d"), e = MadeUp.title("e"), c = MadeUp.whole("c", pressed: world.time(5), files: false)
         try round([a, b, c, d, e]) { news, book in for case .new(let r) in news { book.made(r.id, ownID: "own-\(r.id)", ownLink: URL(string: "sampleapp://item/\(r.id)"), extras: ["mark": "kept \(r.id)"]) } }
         say(try saved().records.map(\.id) == ["a", "b", "c", "d", "e"], "take: not every task was saved, once and in order")
         say(try saved().record("c").map { matches($0.item, c) } == true, "take: a whole task was not saved whole")
@@ -105,7 +106,7 @@ public enum TaskIntakeChecks {
 
         // Second press: a is moved whole after its title was taken, and the user had changed its title here.
         try store.change { $0.edit("a") { $0.name = "Changed in Sample App" } }
-        let a2 = MadeUp.whole("a", pressed: world.time(15))
+        let a2 = MadeUp.whole("a", pressed: world.time(15), files: false)
         try round([a2, b, c, d, e])
         let held = try saved().record("a")
         say(held?.item.note == a2.note && held?.item.movedAt == a2.movedAt, "second press: the newer parts were not saved")
@@ -184,6 +185,39 @@ public enum TaskIntakeChecks {
         try change(&a) { $0.agree(with: theirs) }; now = try round(&a, turn(2), at: 45); say(now.done == true && now.record?.finishedAt == world.time(40), "what one device's book knows must reach the other")
     }
 
+    /// SDK 1.19: a task with a picture in its note and a second file. Its press is answered only with proof of that very press, also after a restart, and its files
+    /// keep their checksums and places in your store.
+    static func files<S: IntakeStore>(_ makeEmpty: () throws -> S, _ reopen: (S) throws -> S, _ tell: (Bool, String) -> Void) throws {
+        func say(_ ok: Bool, _ words: String) { tell(ok, "Files: " + words) }
+        typealias Proof = PriorityKit.FilesChecked
+        let world = try World(); defer { world.close() }
+        let made = world.root.appendingPathComponent("Made up"), left = world.root.appendingPathComponent("Files for Sample App"), into = world.root.appendingPathComponent("App")
+        for d in [made, left, into] { try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true) }
+        func leave(_ name: String, _ at: [Int]?) throws -> PriorityKit.HandOffItem.FileRef {
+            let u = made.appendingPathComponent(name); try Data("made up \(name)".utf8).write(to: u)
+            var f = try PriorityKit.leaveFile(u, in: left, isLocal: { _ in true }).get(); f.noteAt = at; return f
+        }
+        var item = MadeUp.whole("f", pressed: world.time(5), files: false); item.attachment = true; item.files = [try leave("picture.png", [2, 5]), try leave("paper.pdf", nil)]
+        var s = try makeEmpty(), minute = 0
+        func round(_ files: ((IntakeRecord) throws -> Proof?)?) throws -> (record: IntakeRecord?, entry: PriorityKit.Taken?, takesFiles: Bool) {
+            minute += 10; try world.write(items: [item], at: minute); var receipt: IntakeReceipt?
+            let r = IntakeRound.run(store: s, shows: all, now: world.time(minute + 1), read: world.read, write: { receipt = $0 }, files: files, make: { _, _ in })
+            say(r.stopped == nil && r.saved, "a round stopped" + (r.stopped.map { ": " + $0.why } ?? "")); s = try reopen(s)
+            guard case .book(let b) = try s.load() else { return (nil, nil, false) }
+            return (b.record("f"), receipt?.taken.first { $0.id == "f" }, receipt?.takesFiles == true)
+        }
+        var now = try round(nil)
+        say(now.record.map { matches($0.item.files, item.files) } == true, "the names, sizes, checksums or places of the files did not come back exactly")
+        say(now.entry != nil && now.entry?.movedAt == nil && now.entry?.unread == ["files"] && !now.takesFiles, "an app that takes no files must not answer the press, and must not say that it takes them")
+        now = try round { _ in nil }; say(now.entry?.movedAt == nil && now.takesFiles, "with no proof the press must not be answered")
+        let old = try PriorityKit.copyFiles(item, from: left, into: into, isLocal: { _ in true }).get()
+        now = try round { _ in old }; say(now.entry?.movedAt == item.movedAt && now.entry?.files.count == 2, "with proof of every file the press must be answered, with the files named")
+        now = try round { r in try PriorityKit.checkFiles(r.item, in: into, isLocal: { _ in true }).get() }; say(now.entry?.movedAt == item.movedAt, "the saved task must still prove its files after your store was opened again")
+        item.movedAt = world.time(25)
+        now = try round { _ in old }; say(now.entry?.movedAt == nil, "proof of an older press must not answer a newer one")
+        now = try round { r in try PriorityKit.checkFiles(r.item, in: into, isLocal: { _ in true }).get() }; say(now.entry?.movedAt == item.movedAt, "files that are here already must answer the newer press once they are checked again")
+    }
+
     /// The names of what differs, never the contents.
     static func differences(_ a: IntakeBook, _ b: IntakeBook) -> [String] {
         var out: [String] = []
@@ -194,7 +228,7 @@ public enum TaskIntakeChecks {
             let i = x.item, j = y.item
             same(i.name, j.name, "the title"); same(i.note, j.note, "the note"); same(i.links, j.links, "the links"); same(i.omnifocus, j.omnifocus, "the task's own link"); same(i.project, j.project, "the project")
             same(i.folders, j.folders, "the folders"); same(i.tags, j.tags, "the tags"); same(i.why, j.why, "the reason it came"); same(i.tagged, j.tagged, "the tagged mark"); same(i.flagged, j.flagged, "the flag")
-            same(i.priority, j.priority, "the priority"); same(i.priorityFrom, j.priorityFrom, "where the priority came from"); same(i.repeats, j.repeats, "the repeat rule"); same(i.attachment, j.attachment, "the attachment mark")
+            same(i.priority, j.priority, "the priority"); same(i.priorityFrom, j.priorityFrom, "where the priority came from"); same(i.repeats, j.repeats, "the repeat rule"); same(i.attachment, j.attachment, "the attachment mark"); same(i.files, j.files, "the attached files")
             same(i.minutes, j.minutes, "the estimate"); same(i.due, j.due, "the due date"); same(i.start, j.start, "the start date"); same(i.planned, j.planned, "the planned day"); same(i.movedAt, j.movedAt, "the press of Move")
             same(i, j, "another part of the task")
             same(x.takenAt, y.takenAt, "when it was taken"); same(x.savedAt, y.savedAt, "when it was saved"); same(x.finishedAt, y.finishedAt, "when it was finished"); same(x.leftListAt, y.leftListAt, "when it left the list")
@@ -247,7 +281,7 @@ private struct World {
 /// Made-up tasks.
 enum MadeUp {
     static func title(_ id: String) -> PriorityKit.HandOffItem { .init(id: id, name: "Made up task", project: "Made up project", why: "made up") }
-    static func whole(_ id: String, pressed: Date?) -> PriorityKit.HandOffItem {
+    static func whole(_ id: String, pressed: Date?, files: Bool = true) -> PriorityKit.HandOffItem {
         var i = PriorityKit.HandOffItem(id: id, name: "\u{FEFF}Made up \u{1F3B9} משימה cafe\u{301}", project: "Made up / project", folders: ["One", "Two"], tags: ["tag one", "\u{1F9E1}"], why: "made up, \"quoted\"", tagged: true,
                                         due: Date(timeIntervalSince1970: 1_800_000_000), minutes: 45, start: Date(timeIntervalSince1970: 1_799_000_000))
         i.note = "Line one\nline two\r\n\tcaf\u{E9} \\ / \u{200F}\u{2028}end  "; i.links = ["https://example.com/a?b=c&d=%20", "https://example.com/\u{E9}"]; i.omnifocus = "omnifocus:///task/\(id)"
@@ -256,12 +290,12 @@ enum MadeUp {
         {"id": "x", "name": "x", "repeats": "FREQ=DAILY", "repeatFrom": "done", "repeatAnchor": "due", "repeatCatchUp": true, "repeatSource": {"rule": "FREQ=DAILY", "n": 1.5}, "reminders": [{"at": "2027-01-15T07:00:00Z", "repeatSeconds": 300}, {"minutesFromDue": -30}],
          "floating": true, "doneWithSteps": true, "inOrder": true, "steps": [{"id": "\#(id) step 1", "name": "First", "place": 0, "note": "in a step", "doneAt": "2026-12-01T08:00:00Z"}, {"id": "\#(id) step 2", "name": "Second", "place": 1, "steps": [{"id": "\#(id) step 3", "name": "Inside", "due": "2027-01-16T07:00:00Z"}]}],
          "added": "2026-11-02T15:15:00Z", "changed": "2026-12-02T15:15:00Z", "own": {"due": "2027-01-15T08:00:00Z", "laterOwn": 1}, "notGiven": {"availability": "unsupported"}, "tagRefs": [{"id": "t1", "name": "tag one", "path": ["Top"]}, {"id": "t2", "name": "\#u{1F9E1}"}],
-         "projectId": "p1", "inbox": false, "tentative": {"id": "p2", "name": "Later", "kind": "project"}, "files": [{"name": "a.pdf"}], "linkedFiles": ["file:///made-up/a.pdf"], "laterPart": {"n": [12345678901234567.891, null, "\#u{FEFF}kept"]}}
+         "projectId": "p1", "inbox": false, "tentative": {"id": "p2", "name": "Later", "kind": "project"}, "files": [{"name": "a.pdf"}, {"name": "b.png", "bytes": 3, "sha256": "\#(String(repeating: "0a", count: 32))", "noteAt": [0, 9]}, {"name": "c.png", "noteAt": [4, "odd"]}], "linkedFiles": ["file:///made-up/a.pdf"], "laterPart": {"n": [12345678901234567.891, null, "\#u{FEFF}kept"]}}
         """#
         if let m = try? PriorityKit.decoder().decode(PriorityKit.HandOffItem.self, from: Data(more.utf8)) {
             i.repeatFrom = m.repeatFrom; i.repeatAnchor = m.repeatAnchor; i.repeatCatchUp = m.repeatCatchUp; i.repeatSource = m.repeatSource; i.reminders = m.reminders; i.floating = m.floating; i.doneWithSteps = m.doneWithSteps
             i.inOrder = m.inOrder; i.steps = m.steps; i.added = m.added; i.changed = m.changed; i.own = m.own; i.notGiven = m.notGiven; i.tagRefs = m.tagRefs; i.projectId = m.projectId; i.inbox = m.inbox; i.tentative = m.tentative
-            i.files = m.files; i.linkedFiles = m.linkedFiles; i.extra = m.extra
+            i.files = files ? m.files : nil; i.linkedFiles = m.linkedFiles; i.extra = m.extra
         }
         i.flagged = false; i.priority = 5; i.priorityFrom = "title"; i.repeats = "FREQ=WEEKLY;BYDAY=MO"; i.attachment = false; i.planned = Date(timeIntervalSince1970: 1_799_500_000); i.movedAt = pressed
         return i

@@ -85,6 +85,25 @@ List the repeat and the dates of a task that your app still holds. A list with o
 
 A book from 1.17 opens in 1.18. A finished task in it opens with its next turn. A book from 1.18 opens in 1.17, which keeps the new word `turns` as it came, but still answers the next turn as finished. If your store has a column for each field, save the whole record as the kit encodes it, or `turns` is lost. `TaskIntakeChecks` finds that.
 
+## Attached files (1.19)
+
+1. **Copy only when the user pressed for it**, one task at a time, into a folder of your own for that task, on this device. `folder(id)` makes and gives that folder. `left` is `PriorityKit.handedFilesFolder(app:beside:)`.
+2. **Pass `files`.** It looks at the files now, also after a restart. Without it the task stays in the task manager.
+3. **Show the line that comes back** when a file stops, with a button to try again. Files that are here already are not copied again.
+4. **Draw the note** with `item.noteWithFiles`: pictures in their places, all other files in a list under it. Once the user has changed the note in your app (`record.editedHere` holds `note`), the places no longer fit it: draw with `NoteWithFiles(note:files:)` and give each file with `noteAt` nil, so every file is listed under the note.
+
+```swift
+func round() -> IntakeResult {
+    IntakeRound.run(app: "Sample App", shared: shared, receipts: receipts, store: store, shows: shows, files: { try PriorityKit.checkFiles($0.item, in: folder($0.id)).get() }) { _, _ in }
+}
+func bring(_ task: PriorityKit.HandOffItem) -> String? {                      // only when the user pressed for it
+    if case .failure(let stop) = PriorityKit.copyFiles(task, from: left, into: folder(task.id)) { return stop.line }
+    _ = round(); return nil
+}
+```
+
+(`Tests/TaskIntakeTests/FilesTests.swift` runs this example.)
+
 ## Show the details
 `IntakeDetails(record, locale:, timeZone:).rows` gives every part as a label and a text. A part that could not be read says so.
 
@@ -100,6 +119,7 @@ A book from 1.17 opens in 1.18. A finished task in it opens with its next turn. 
 * A part that can't be read: its raw value is kept, the press is not answered, and the task stays in the task manager.
 * A list that covers only a part never means that a task left.
 * A Wrong App mark takes a moved task only when the device where Move was pressed took back that very press. In any doubt your copy stays.
+* The only copy stays when its press is not known, and when the user changed it in your app (`book.edit`): the task put back in the task manager does not hold what they wrote. It is then in both places until the user settles it.
 * A task moved to your app can't be given back; the user puts it back in the task manager. Your copy stays until the user finishes or removes it.
 
 ## Two presses of Move

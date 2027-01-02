@@ -99,21 +99,32 @@ public struct IntakeMerge: Equatable, Sendable {
         }
         // Wrong App, or filed for another app that has it now (H4, H14). One moved here goes only when the device that pressed took that press back
         // (H15). In any doubt it stays, and the next round asks again.
-        var dropped: [(IntakeRecord, String?)] = []
-        for id in Set(list.removed).sorted() {
+        // SDK 1.19: the only copy goes too, on one mark alone: the device that pressed took this very press back (Undo after a clear, Put
+        // Back), newer than any list that still names the task moved. The reader holds that mark out of `removed`, so its id is asked for here.
+        var dropped: [(IntakeRecord, String?)] = [], markedAt: [String: Date] = [:]
+        for id in Set(list.removed).union(list.releases.keys).sorted() {
             guard let i = at[id] else { continue }
             let r = out.book.records[i]
+            let tookBack = r.item.movedAt.flatMap { r.onlyCopy ? list.released(id, movedAt: $0, pressedOn: r.pressedOn) : nil }
+            guard list.removed.contains(id) || tookBack != nil || Plant.dropsMoved.isOn else { continue }
+            let marked = tookBack?.at ?? list.removedAt[id]
             if !Plant.dropsMoved.isOn {
-                let goes = Plant.anyMark.isOn ? list.drops(id, movedAt: r.item.movedAt) : list.drops(id, movedAt: r.item.movedAt, pressedOn: r.pressedOn, sawMoved: r.onlyCopy)
-                guard !r.onlyCopy, goes else { continue }
+                let goes = Plant.anyMark.isOn ? !r.onlyCopy && list.drops(id, movedAt: r.item.movedAt) : list.drops(id, movedAt: r.item.movedAt, pressedOn: r.pressedOn, sawMoved: r.onlyCopy)
+                guard goes else { continue }
+                // The only copy goes on nothing but that one mark, as it stayed on every mark up to 1.18. One whose press this device never knew
+                // has no press to take back, so a plain mark never takes it. One the user changed here stays too: the task put back there
+                // does not hold what they wrote here. It is then in both places until they settle it, and nothing is lost.
+                if r.onlyCopy, tookBack == nil, !Plant.onlyGoes.isOn { continue }
+                if r.onlyCopy, !r.editedHere.isEmpty, !Plant.editedGoes.isOn { continue }
                 // An older list's mark counts only when it was made after this copy was saved.
-                if isOld, !(list.removedAt[id].map { $0 > r.savedAt } ?? false) { continue }
+                if isOld, !(marked.map { $0 > r.savedAt } ?? false) { continue }
             }
-            dropped.append((r, list.nowIn[id]))
+            markedAt[id] = marked
+            dropped.append((r, tookBack == nil ? list.nowIn[id] : tookBack?.nowIn))
         }
         if !dropped.isEmpty {
             let ids = Set(dropped.map(\.0.id)); out.book.records.removeAll { ids.contains($0.id) }
-            for (r, to) in dropped { out.book.note(letGo: r.id, at: min(list.removedAt[r.id] ?? now, now), why: to == nil ? "wrong app" : "in another app") }
+            for (r, to) in dropped { out.book.note(letGo: r.id, at: min(markedAt[r.id] ?? now, now), why: to == nil ? "wrong app" : "in another app") }
         }
         // Left the list. Kept in the book and told to the app, never taken away here. A list that covers only a part says nothing about the rest (H25).
         let whole = notes.addsUp && (!list.partial || Plant.partialLeaves.isOn)
